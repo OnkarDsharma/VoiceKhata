@@ -91,93 +91,112 @@ export default function Dashboard() {
   const pendingMemory = s.learned.filter((l) => l.status === "pending").length;
   const memoryCount = s.learned.filter((l) => (l.status ?? "approved") === "approved").length;
 
+  const [allAlerts, setAllAlerts] = useState(false);
+  const n = d.alerts.length;
+  const mood = playing ? (voice.state === "loading" ? "thinking" : "speaking") : n ? "idle" : "happy";
+  const headline = n
+    ? L(`आज ${n} ${n === 1 ? "बात" : "बातें"} देखनी हैं`, `${n} thing${n === 1 ? "" : "s"} need you today`)
+    : L("सब ठीक है!", "All clear today!");
+  const status = !online ? { t: L("ऑफ़लाइन", "Offline"), c: "bg-khata" } : s.workspace ? { t: L("सिंक", "Synced"), c: "bg-leaf" } : { t: L("इस डिवाइस पर", "On this device"), c: "bg-ink-3" };
+  const alerts = allAlerts ? d.alerts : d.alerts.slice(0, 3);
+
   return (
-    <div className="space-y-6 pt-2 lg:max-w-6xl">
-      {/* ---------- header ---------- */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-ink-3">{s.distributor.name} · {dateStr}</p>
-          <h1 className="mt-1 text-[26px] font-bold leading-tight">{greet}, {s.distributor.owner} {lang === "hi" ? "जी" : ""}</h1>
-          <p className="text-sm text-ink-2">{L("आज का व्यापार कैसा चल रहा है?", "Here's how business is going today.")}</p>
+    <div className="space-y-5 pt-1 lg:max-w-6xl">
+      {/* ---------- greeting ---------- */}
+      <header className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-xs font-medium text-ink-3">{dateStr}</p>
+          <h1 className="truncate text-[22px] font-bold leading-tight">{greet}, {s.distributor.owner}{lang === "hi" ? " जी" : ""}</h1>
         </div>
-        <div className="flex items-center gap-3">
-          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${!online ? "bg-khata-2 text-khata" : s.workspace ? "bg-leaf-2 text-leaf" : "bg-card text-ink-3 ring-1 ring-line"}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${!online ? "bg-khata" : s.workspace ? "bg-leaf" : "bg-ink-3"}`} />
-            {!online ? L("ऑफ़लाइन", "Offline") : s.workspace ? L("सिंक", "Synced") : L("इस डिवाइस पर", "On this device")}
-          </span>
-          <button onClick={play} className="min-h-10 flex items-center gap-2 rounded-full bg-ink py-1 pl-1 pr-4 text-sm font-semibold text-white shadow-sm" aria-label={L("आज का हिसाब सुनिए", "Hear today's briefing")}>
-            <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-card"><Khatu state={playing ? (voice.state === "loading" ? "thinking" : "speaking") : "idle"} size={40} /></span>
+        <span title={status.t} aria-label={status.t} className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-card p-2 text-[11px] font-semibold text-ink-3 ring-1 ring-line sm:px-2.5 sm:py-1">
+          <span className={`h-2 w-2 rounded-full ${status.c}`} /><span className="hidden sm:inline">{status.t}</span>
+        </span>
+      </header>
+
+      {/* ---------- Khatu hero ---------- */}
+      <section className="relative overflow-hidden rounded-[28px] bg-ink px-5 pb-5 pt-6 text-white shadow-sm">
+        <div aria-hidden className="pointer-events-none absolute -top-16 left-1/2 h-72 w-72 -translate-x-1/2 rounded-full bg-marigold/25 blur-3xl" />
+        <div className="relative flex flex-col items-center text-center">
+          <div className="rise relative max-w-[18rem] rounded-2xl bg-card px-4 py-2.5 text-ink shadow-sm">
+            {playing && shown
+              ? <p className="max-h-24 overflow-y-auto text-left text-[13px] leading-snug text-ink-2">{brief[lang]}</p>
+              : <p className="text-[15px] font-bold leading-snug">{headline}</p>}
+            <span aria-hidden className="absolute -bottom-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 bg-card" />
+          </div>
+          <button onClick={play} aria-label={L("आज का हिसाब सुनिए", "Hear today's briefing")} className="mt-2 rounded-full transition active:scale-95">
+            <Khatu state={mood} size={176} />
+          </button>
+          <button onClick={play} className={`mt-1 flex min-h-12 w-full max-w-xs items-center justify-center gap-2 rounded-full px-5 text-[15px] font-bold shadow-sm transition active:scale-[0.98] ${playing ? "bg-white text-ink" : "bg-marigold text-white"}`}>
+            <Icon name={playing ? "stop" : "speaker"} className="h-5 w-5" />
             {playing
               ? (voice.state === "loading" ? L(`तैयार हो रहा है${voice.progress != null && voice.progress < 99 ? ` ${Math.round(voice.progress)}%` : "…"}`, `Preparing${voice.progress != null && voice.progress < 99 ? ` ${Math.round(voice.progress)}%` : "…"}`) : L("रोकें", "Stop"))
               : L("आज का हिसाब सुनिए", "Hear today's briefing")}
-            <Icon name={playing ? "stop" : "play"} className="h-4 w-4" />
           </button>
         </div>
-      </header>
-      {shown && <p className="rise rounded-2xl bg-card px-5 py-4 text-[15px] leading-relaxed text-ink-2 ring-1 ring-line">{brief[lang]}</p>}
+      </section>
 
-      {/* ---------- KPI strip ---------- */}
-      <section className="grid grid-cols-2 overflow-hidden rounded-2xl bg-card ring-1 ring-line lg:grid-cols-4">
-        <Kpi href="/orders" label={L("आज की बिक्री", "Today's sales")} value={inr(d.sales)}
-          sub={delta == null ? L("कल इस समय तक कुछ नहीं", "Nothing by this time yesterday") : <span className={delta >= 0 ? "text-leaf" : "text-khata"}>{delta >= 0 ? "↑" : "↓"} {Math.abs(delta)}% {L("कल इसी समय से", "vs this time yesterday")}</span>} />
-        <Kpi href="/deliveries" label={L("आज के ऑर्डर", "Today's orders")} value={String(d.count)} sub={L(`${d.delivered} डिलीवर · ${d.count - d.delivered} बाकी`, `${d.delivered} delivered · ${d.count - d.delivered} pending`)} />
-        <Kpi href="/dues" label={L("कुल उधार", "Total dues")} value={short(d.dues)} sub={d.overdue ? <span className="text-khata">{short(d.overdue)} {L("30+ दिन पुराना", "overdue 30+ days")}</span> : L("कोई पुराना नहीं", "Nothing overdue")} />
-        <Kpi href="/stock" label={L("कम स्टॉक", "Low stock")} value={`${d.low.length}`} sub={d.low.length ? L("मंगवाना है", "Needs replenishment") : L("सब ठीक", "All good")} tone={d.low.length ? "warn" : undefined} />
+      {/* ---------- KPI tiles ---------- */}
+      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Kpi href="/orders" icon="rupee" label={L("आज की बिक्री", "Sales today")} value={inr(d.sales)}
+          badge={delta == null ? undefined : { t: `${delta >= 0 ? "↑" : "↓"} ${Math.abs(delta)}%`, tone: delta >= 0 ? "good" : "bad" }} />
+        <Kpi href="/deliveries" icon="truck" label={L("आज के ऑर्डर", "Orders today")} value={String(d.count)}
+          badge={d.count ? { t: L(`${d.count - d.delivered} बाकी`, `${d.count - d.delivered} pending`), tone: d.count - d.delivered ? "warn" : "good" } : undefined} />
+        <Kpi href="/dues" icon="book" label={L("कुल उधार", "Dues")} value={short(d.dues)}
+          badge={d.overdue ? { t: L(`${short(d.overdue)} पुराना`, `${short(d.overdue)} late`), tone: "bad" } : undefined} />
+        <Kpi href="/stock" icon="box" label={L("कम स्टॉक", "Low stock")} value={`${d.low.length}`}
+          badge={d.low.length ? { t: L("मंगवाएँ", "Reorder"), tone: "warn" } : { t: L("ठीक", "OK"), tone: "good" }} />
       </section>
 
       {/* ---------- sales chart ---------- */}
-      <section className="rounded-2xl bg-card p-5 ring-1 ring-line">
+      <section className="rounded-2xl bg-card p-4 ring-1 ring-line">
         <div className="flex items-baseline justify-between">
-          <h2 className="text-[17px] font-bold">{L("बिक्री", "Sales performance")}</h2>
-          <span className="text-sm text-ink-3">{L("पिछले 7 दिन", "Last 7 days")} · <b className="text-ink num">{inr(d.week)}</b></span>
+          <h2 className="text-[15px] font-bold">{L("7 दिन", "7 days")}</h2>
+          <b className="num text-[15px]">{inr(d.week)}</b>
         </div>
-        <div className="mt-4 flex h-40 items-end gap-2 sm:gap-4">
+        <div className="mt-3 flex h-28 items-end gap-2 sm:gap-4">
           {d.days.map((x, i) => (
             <div key={x.start} className="group flex flex-1 flex-col items-center gap-1.5" title={`${inr(x.total)} · ${x.n} ${L("बिल", "bills")}`}>
-              <span className={`text-[11px] font-semibold num ${i === 6 ? "text-saffron" : "text-ink-3"}`}>{x.total ? short(x.total) : ""}</span>
-              <div className={`w-full max-w-14 rounded-md transition group-hover:opacity-80 ${i === 6 ? "bg-marigold" : "bg-ink/85"}`} style={{ height: `${Math.max(4, (x.total / d.max) * 112)}px` }} />
-              <span className={`text-xs ${i === 6 ? "font-bold text-ink" : "text-ink-3"}`}>{i === 6 ? L("आज", "Today") : new Date(x.start).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN", { weekday: "short" })}</span>
+              <div className={`w-full max-w-14 rounded-md transition group-hover:opacity-80 ${i === 6 ? "bg-marigold" : "bg-ink/80"}`} style={{ height: `${Math.max(4, (x.total / d.max) * 88)}px` }} />
+              <span className={`text-[11px] ${i === 6 ? "font-bold text-ink" : "text-ink-3"}`}>{i === 6 ? L("आज", "Today") : new Date(x.start).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN", { weekday: "narrow" })}</span>
             </div>
           ))}
         </div>
       </section>
 
       {/* ---------- attention + activity ---------- */}
-      <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
-        <section>
-          <div className="mb-3 flex items-baseline justify-between">
-            <h2 className="text-[17px] font-bold">{L("आज ध्यान देना है", "Needs your attention")}</h2>
-            <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${d.alerts.length ? "bg-khata-2 text-khata" : "bg-leaf-2 text-leaf"}`}>{d.alerts.length} {L("बातें", d.alerts.length === 1 ? "alert" : "alerts")}</span>
-          </div>
-          {d.alerts.length ? (
+      <div className="grid gap-5 lg:grid-cols-[1.1fr_1fr]">
+        {n > 0 && (
+          <section>
+            <h2 className="mb-2 flex items-center gap-2 text-[15px] font-bold">
+              {L("ध्यान दें", "Needs attention")}
+              <span className="rounded-full bg-khata-2 px-2 py-0.5 text-xs font-bold text-khata">{n}</span>
+            </h2>
             <ul className="divide-y divide-line overflow-hidden rounded-2xl bg-card ring-1 ring-line">
-              {d.alerts.map((a) => <Alert key={a.id} a={a} canAct={can(me?.role, "approve")} />)}
+              {alerts.map((a) => <Alert key={a.id} a={a} canAct={can(me?.role, "approve")} />)}
             </ul>
-          ) : (
-            <div className="flex items-center gap-3 rounded-2xl bg-card p-5 ring-1 ring-line">
-              <Khatu state="happy" size={56} />
-              <p className="text-sm text-ink-2">{L("Khatu ने सब जाँचा — कोई गड़बड़ी नहीं।", "Khatu checked everything — nothing needs you right now.")}</p>
-            </div>
-          )}
-        </section>
+            {n > 3 && (
+              <button onClick={() => setAllAlerts((v) => !v)} className="mt-2 text-sm font-semibold text-saffron">
+                {allAlerts ? L("कम दिखाएँ", "Show less") : L(`${n - 3} और`, `${n - 3} more`)}
+              </button>
+            )}
+          </section>
+        )}
 
         <section>
-          <div className="mb-3 flex items-baseline justify-between">
-            <h2 className="text-[17px] font-bold">{L("हाल की गतिविधि", "Recent activity")}</h2>
-            <Link href="/activity" className="text-sm font-semibold text-saffron">{L("सब देखें", "View all")} →</Link>
+          <div className="mb-2 flex items-baseline justify-between">
+            <h2 className="text-[15px] font-bold">{L("हाल में", "Recent")}</h2>
+            <Link href="/activity" className="text-sm font-semibold text-saffron">{L("सब", "All")} →</Link>
           </div>
           <ul className="divide-y divide-line overflow-hidden rounded-2xl bg-card ring-1 ring-line">
-            {d.activity.map((x) => {
+            {d.activity.slice(0, 4).map((x) => {
               if (x.kind === "bill") {
                 const o = x.o; const r = retailerById[o.retailerId];
-                const st = o.voidedAt ? { t: L("रद्द", "Cancelled"), c: "text-khata" } : o.delivery?.status === "delivered" ? { t: L("डिलीवर", "Delivered"), c: "text-leaf" } : { t: L("डिलीवरी बाकी", "Pending delivery"), c: "text-saffron" };
+                const dot = o.voidedAt ? "bg-khata" : o.delivery?.status === "delivered" ? "bg-leaf" : "bg-marigold";
                 return (
                   <li key={o.id}>
-                    <Link href={`/invoice#${o.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-paper/60">
-                      <span className="min-w-0">
-                        <span className={`block truncate text-[15px] font-semibold ${o.voidedAt ? "line-through opacity-60" : ""}`}>{lang === "hi" ? r?.nameHi : r?.name}</span>
-                        <span className="block text-xs text-ink-3">{o.invoiceNo} · <span className={st.c}>{st.t}</span>{o.source === "voice" && " · 🎤"}</span>
-                      </span>
+                    <Link href={`/invoice#${o.id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-paper/60">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
+                      <span className={`min-w-0 flex-1 truncate text-[15px] font-semibold ${o.voidedAt ? "line-through opacity-60" : ""}`}>{lang === "hi" ? r?.nameHi : r?.name}{o.source === "voice" && " 🎤"}</span>
                       <b className="shrink-0 num">{inr(orderTotals(o).total)}</b>
                     </Link>
                   </li>
@@ -185,12 +204,10 @@ export default function Dashboard() {
               }
               const p = x.p; const r = retailerById[p.retailerId];
               return (
-                <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                  <span className="min-w-0">
-                    <span className="block truncate text-[15px] font-semibold">{lang === "hi" ? r?.nameHi : r?.name}</span>
-                    <span className="block text-xs text-ink-3">{L("पेमेंट", "Payment")} · {p.mode.toUpperCase()} · {p.voidedAt ? <span className="text-khata">{L("वापस", "Reversed")}</span> : p.verified ? <span className="text-leaf">{L("पक्का", "Verified")}</span> : <span className="text-saffron">{L("अपुष्ट", "Unverified")}</span>}</span>
-                  </span>
-                  <b className="shrink-0 text-leaf num">+ {inr(p.amount)}</b>
+                <li key={p.id} className="flex items-center gap-3 px-4 py-3">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${p.voidedAt ? "bg-khata" : "bg-leaf"}`} />
+                  <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{lang === "hi" ? r?.nameHi : r?.name}</span>
+                  <b className={`shrink-0 num ${p.voidedAt ? "text-khata line-through" : "text-leaf"}`}>+ {inr(p.amount)}</b>
                 </li>
               );
             })}
@@ -199,27 +216,27 @@ export default function Dashboard() {
       </div>
 
       {/* ---------- business memory ---------- */}
-      <Link href="/memory" className="flex items-center gap-4 rounded-2xl bg-card p-4 ring-1 ring-line hover:ring-indigo/30">
-        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-indigo/10 text-xl">🧠</span>
-        <span className="min-w-0 flex-1">
-          <b className="block">{L("Khatu की याद", "Khatu's business memory")}</b>
-          <span className="block text-sm text-ink-2">
-            {memoryCount ? L(`${memoryCount} शब्द याद · हर सुधार पूरी टीम के काम आता है`, `${memoryCount} terms known · every correction helps the whole team`) : L("गलत सुना? एक बार सुधारिए — Khatu हमेशा याद रखेगा", "Misheard? Correct it once — Khatu remembers for good")}
-            {pendingMemory > 0 && <span className="text-saffron"> · {pendingMemory} {L("मंज़ूरी बाकी", "awaiting approval")}</span>}
-          </span>
-        </span>
+      <Link href="/memory" className="flex items-center gap-3 rounded-2xl bg-card px-4 py-3 ring-1 ring-line hover:ring-indigo/30">
+        <span className="text-xl">🧠</span>
+        <b className="min-w-0 flex-1 truncate text-[15px]">{L("Khatu की याद", "Khatu's memory")}{memoryCount ? <span className="font-normal text-ink-3"> · {memoryCount}</span> : null}</b>
+        {pendingMemory > 0 && <span className="rounded-full bg-marigold-2 px-2 py-0.5 text-xs font-bold text-saffron">{pendingMemory}</span>}
         <Icon name="arrow" className="h-5 w-5 text-ink-3" />
       </Link>
     </div>
   );
 }
 
-function Kpi({ label, value, sub, href, tone }: { label: string; value: string; sub: React.ReactNode; href: string; tone?: "warn" }) {
+const TONE = { good: "bg-leaf-2 text-leaf", warn: "bg-marigold-2 text-saffron", bad: "bg-khata-2 text-khata" } as const;
+
+function Kpi({ label, value, href, icon, badge }: { label: string; value: string; href: string; icon: string; badge?: { t: string; tone: keyof typeof TONE } }) {
   return (
-    <Link href={href} className="border-line p-4 hover:bg-paper/50 [&:nth-child(odd)]:border-r lg:border-r lg:last:border-r-0 [&:nth-child(-n+2)]:border-b lg:[&:nth-child(-n+2)]:border-b-0">
-      <span className="block text-[13px] font-semibold text-ink-3">{label}</span>
-      <span className={`mt-1 block text-[28px] font-bold leading-none tracking-tight num ${tone === "warn" ? "text-saffron" : ""}`}>{value}</span>
-      <span className="mt-1.5 block text-xs text-ink-3">{sub}</span>
+    <Link href={href} className="flex flex-col gap-2 rounded-2xl bg-card p-4 ring-1 ring-line hover:ring-ink/20">
+      <span className="flex items-center justify-between gap-2">
+        <span className="grid h-8 w-8 place-items-center rounded-lg bg-paper text-ink-2"><Icon name={icon} className="h-4 w-4" /></span>
+        {badge && <span className={`truncate rounded-full px-2 py-0.5 text-[11px] font-bold ${TONE[badge.tone]}`}>{badge.t}</span>}
+      </span>
+      <span className="block text-[24px] font-bold leading-none tracking-tight num">{value}</span>
+      <span className="block text-xs font-medium text-ink-3">{label}</span>
     </Link>
   );
 }
@@ -230,11 +247,10 @@ function Alert({ a, canAct }: { a: Exception; canAct: boolean }) {
   const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
   const act = a.action;
   return (
-    <li className="flex items-start gap-3 px-4 py-3.5">
+    <li className="flex items-start gap-3 px-4 py-3">
       <span className={`mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl ${a.severity === "high" ? "bg-khata-2 text-khata" : "bg-marigold-2 text-saffron"}`}><Icon name={a.icon} className="h-[18px] w-[18px]" /></span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[15px] font-semibold">{a.title[lang]}</span>
-        <span className="block text-[13px] leading-snug text-ink-2">{a.detail[lang]}</span>
+        <span className="block text-[15px] font-semibold leading-snug" title={a.detail[lang]}>{a.title[lang]}</span>
         <span className="mt-2 flex flex-wrap gap-2">
           {canAct && act?.kind === "verify" && (
             <button onClick={() => { s.verifyPayment(act.paymentId); toast(L("बैंक में मिला ✓", "Verified ✓")); }} className="min-h-9 rounded-lg bg-leaf px-3 text-sm font-semibold text-white">{L("बैंक में मिला", "Verified in bank")}</button>
