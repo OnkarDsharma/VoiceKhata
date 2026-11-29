@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Mukta, Yatra_One } from "next/font/google";
+import { Inter, Noto_Sans_Devanagari, Yatra_One } from "next/font/google";
 import { PwaBoot } from "@/components/PwaBoot";
 import "./globals.css";
 
-const mukta = Mukta({ variable: "--font-mukta", subsets: ["latin", "devanagari"], weight: ["400", "500", "600", "700", "800"] });
+const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
+const deva = Noto_Sans_Devanagari({ variable: "--font-deva", subsets: ["devanagari"], weight: ["400", "500", "600", "700"] });
 const yatra = Yatra_One({ variable: "--font-yatra", subsets: ["latin", "devanagari"], weight: "400" });
 
 export const metadata: Metadata = {
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#fbf6ec",
+  themeColor: "#f6f3eb",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
@@ -22,7 +23,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="hi" className={`${mukta.variable} ${yatra.variable} h-full antialiased`}>
+    <html lang="hi" className={`${inter.variable} ${deva.variable} ${yatra.variable} h-full antialiased`}>
       <body className="min-h-full">
         <PwaBoot />
         {children}

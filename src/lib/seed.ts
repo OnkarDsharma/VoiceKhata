@@ -1,6 +1,6 @@
 import { PRODUCTS, RETAILERS } from "@/data/catalog";
 import { DAY, invoiceNo, orderTotals, startOfDay } from "./domain";
-import type { Opening, Order, Payment } from "./types";
+import type { LearnedAlias, Opening, Order, Payment, StockMove } from "./types";
 
 function mulberry32(a: number) {
   return () => {
@@ -60,7 +60,7 @@ export function seedHistory(now = Date.now()) {
     while (toPay > 0 && i < parts) {
       const amt = i === parts - 1 ? toPay : Math.min(toPay, Math.round(((toPay / (parts - i)) * (0.7 + rnd() * 0.6)) / 500) * 500);
       const at = today - Math.floor(rnd() * 13) * DAY + (10 + Math.floor(rnd() * 8)) * 3_600_000;
-      payments.push({ id: `p${r.id}${i}`, retailerId: r.id, amount: amt, mode: rnd() < 0.55 ? "upi" : "cash", createdAt: Math.min(at, now - 3_600_000), source: "seed" });
+      payments.push({ id: `p${r.id}${i}`, retailerId: r.id, amount: amt, mode: rnd() < 0.55 ? "upi" : "cash", createdAt: Math.min(at, now - 3_600_000), source: "seed", verified: true });
       toPay -= amt; i++;
     }
   }
@@ -71,5 +71,26 @@ export function seedHistory(now = Date.now()) {
     { retailerId: "r13", amount: 5600, date: today - 22 * DAY },
     { retailerId: "r05", amount: 3100, date: today - 18 * DAY },
   ];
-  return { orders, payments, openings, invoiceSeq: seq };
+  // ---- a few realistic problems for Khatu's Exception Radar to catch ----
+  const yesterdayEve = today - DAY + 18 * 3_600_000;
+  // 1. UPI payment that Amit *said* was received — not yet verified in the bank
+  payments.push({ id: "p-demo-unverified", retailerId: "r02", amount: 3000, mode: "upi", createdAt: yesterdayEve, source: "voice", createdBy: "u-amit", verified: false });
+  // 2. The same bill booked twice, 3 minutes apart
+  const todays = orders.filter((o) => o.createdAt >= today);
+  const dupOf = todays[0] ?? orders[orders.length - 1];
+  orders.push({ ...dupOf, id: `o${seq}`, invoiceNo: invoiceNo(dupOf.createdAt + 180_000, seq), createdAt: dupOf.createdAt + 180_000, source: "voice", items: dupOf.items.map((i) => ({ ...i })) });
+  seq++;
+  // 3. An unusually large order for a small shop
+  const p1 = PRODUCTS.find((p) => p.id === "amulghee")!, p2 = PRODUCTS.find((p) => p.id === "tatatea")!;
+  orders.push({ id: `o${seq}`, invoiceNo: invoiceNo(today + 9 * 3_600_000, seq), retailerId: "r15", createdAt: Math.min(now - 600_000, today + 9 * 3_600_000), source: "voice",
+    items: [{ productId: p1.id, qty: 8, price: p1.price, gst: p1.gst }, { productId: p2.id, qty: 6, price: p2.price, gst: p2.gst }] });
+  seq++;
+  // 4. Physical count found less Parle-G than the books
+  const stockMoves: StockMove[] = [{ id: "mv-demo-count", productId: "parleg-80", delta: -12, reason: "count", at: yesterdayEve, by: "u-owner", note: "Godown count" }];
+  // Business memory: one approved term, one waiting for the owner's OK
+  const learned: LearnedAlias[] = [
+    { phrase: "chai wala dabba", kind: "product", targetId: "tatatea", at: today - 3 * DAY, by: "u-owner", status: "approved", reviewedBy: "u-owner", reviewedAt: today - 3 * DAY, example: "Mishra ko 2 chai wala dabba" },
+    { phrase: "pila packet", kind: "product", targetId: "maggi", at: today - DAY, by: "u-amit", status: "pending", example: "Yadav ko 3 carton pila packet" },
+  ];
+  return { orders, payments, openings, invoiceSeq: seq, stockMoves, learned };
 }

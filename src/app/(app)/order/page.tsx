@@ -5,21 +5,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Khatu, type KhatuState } from "@/components/Khatu";
 import { ProductPicker, RetailerPicker } from "@/components/Pickers";
 import { Badge, Card, Icon, toast } from "@/components/ui";
-import { inr, lineTotals, orderTotals, retailerLedger } from "@/lib/domain";
+import { inr, lineTotals, orderTotals, retailerLedger, stockLevels } from "@/lib/domain";
 import { useT } from "@/lib/i18n";
 import { createMatcher } from "@/lib/nlu/match";
 import { parse, yesNo, type Command } from "@/lib/nlu/parse";
+import { planItems, planPayment, repeatItems, validateOrder, type Ctx, type Reason } from "@/lib/nlu/understand";
 import { duesReply, orderReadback, paymentReadback, stockReply } from "@/lib/replies";
 import { whatsappText, waLink } from "@/lib/share";
-import { can, useCurrentUser, useMaps, useStore } from "@/lib/store";
+import { activeAliases, can, useCurrentUser, useMaps, useStore } from "@/lib/store";
 import { briefing } from "@/lib/domain";
 import { browserSpeechBlocked, speak, stopSpeaking, useClipRecorder, useSpeechRecognition } from "@/lib/voice";
 import { outcomeLabel } from "@/lib/labels";
 
-type Src = "learned" | "fuzzy" | "none" | "manual";
-interface DItem { key: string; phrase: string; productId: string | null; qty: number; source: Src; confidence: number; alternatives: string[]; justLearned?: boolean }
-interface DOrder { key: string; kind: "order"; retailerId: string | null; retailerPhrase: string; retailerSource: Src; retailerAlts: string[]; items: DItem[]; status: "pending" | "saved" | "cancelled"; orderId?: string }
-interface DPayment { key: string; kind: "payment"; retailerId: string | null; retailerPhrase: string; amount: number | null; mode: "cash" | "upi" | "cheque"; status: "pending" | "saved" | "cancelled" }
+type Src = "learned" | "fuzzy" | "none" | "manual" | "history" | "repeat";
+interface DItem { key: string; phrase: string; productId: string | null; qty: number; source: Src; confidence: number; alternatives: string[]; justLearned?: boolean; reasons?: Reason[]; ask?: string[] }
+interface DOrder {
+  key: string; kind: "order"; retailerId: string | null; retailerPhrase: string; retailerSource: Src; retailerAlts: string[]; items: DItem[];
+  status: "pending" | "saved" | "cancelled"; orderId?: string;
+  excluded: { phrase: string; productId: string | null }[]; repeatOf?: string; inferred?: boolean;
+}
+interface DPayment { key: string; kind: "payment"; retailerId: string | null; retailerPhrase: string; amount: number | null; mode: "cash" | "upi" | "cheque"; status: "pending" | "saved" | "cancelled"; allocation?: boolean; inferred?: boolean }
 interface DAnswer { key: string; kind: "answer"; icon: string; title: string; text: string; speech?: string; href?: string; confused?: boolean }
 interface DVisit { key: string; kind: "visit"; retailerId: string | null; retailerPhrase: string; outcome: "no_order" | "follow_up" | "closed"; followUpDays: number | null; note: string; status: "pending" | "saved" | "cancelled" }
 interface DDelivery { key: string; kind: "delivery"; retailerId: string | null; retailerPhrase: string; orderId: string | null; cash: number | null; mode: "cash" | "upi" | "cheque"; failed: boolean; status: "pending" | "saved" | "cancelled" }
@@ -32,6 +37,10 @@ function pendingOrderFor(retailerId: string | null) {
 }
 
 const k = () => Math.random().toString(36).slice(2, 9);
+const ctxOf = (st: ReturnType<typeof useStore.getState>): Ctx => ({
+  products: st.products, retailers: st.retailers, orders: st.orders, payments: st.payments, openings: st.openings,
+  stockMoves: st.stockMoves, learned: st.learned, users: st.users,
+});
 
 const EXAMPLES = [
   "Sharma ji ko 10 peti Parle-G aur 5 carton Maggi",
@@ -65,7 +74,9 @@ export default function OrderPage() {
   const handleRef = useRef<(t: string) => void>(() => {});
   const engineRef = useRef<"browser" | "cloud" | "local" | "typed">("typed");
 
-  const matcher = useMemo(() => createMatcher(s.products, s.retailers, s.aliases), [s.products, s.retailers, s.aliases]);
+  // Shared business memory: team-approved terms + this user's own pending ones
+  const aliasMap = useMemo(() => activeAliases(s.learned, s.currentUserId), [s.learned, s.currentUserId]);
+  const matcher = useMemo(() => createMatcher(s.products, s.retailers, aliasMap), [s.products, s.retailers, aliasMap]);
 
   const update = useCallback((key: string, fn: (d: Draft) => Draft) => setDrafts((ds) => ds.map((d) => (d.key === key ? fn(d) : d))), []);
 
@@ -75,21 +86,27 @@ export default function OrderPage() {
     const ctx = { orders: st.orders, payments: st.payments, openings: st.openings, retailers: st.retailers, products: st.products };
     return cmds.map((c): Draft => {
       switch (c.kind) {
-        case "order":
+        case "order": {
+          const rid = c.retailer.retailerId;
+          const rep = c.repeat ? repeatItems(rid, ctxOf(st)) : null;
+          const plans = rep ? rep.items : planItems(c.items, rid, ctxOf(st), st.currentUserId);
           return {
             key: k(), kind: "order", status: "pending",
-            retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, retailerSource: c.retailer.match.source, retailerAlts: c.retailer.match.alternatives,
-            items: c.items.map((i) => ({ key: k(), phrase: i.phrase, productId: i.productId, qty: i.qty, source: i.match.source, confidence: i.match.confidence, alternatives: i.match.alternatives })),
+            retailerId: rid, retailerPhrase: c.retailer.phrase, retailerSource: c.retailer.match.source, retailerAlts: c.retailer.match.alternatives,
+            items: plans.map((i) => ({ key: k(), phrase: i.phrase, productId: i.productId, qty: i.qty, source: i.source, confidence: i.confidence, alternatives: i.alternatives, reasons: i.reasons, ask: i.ask })),
+            excluded: c.excluded, repeatOf: rep?.from?.invoiceNo, inferred: c.retailerInferred,
           };
+        }
         case "payment":
-          return { key: k(), kind: "payment", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, amount: c.amount, mode: c.mode };
+          return { key: k(), kind: "payment", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, amount: c.amount, mode: c.mode, allocation: c.allocation === "oldest", inferred: c.retailerInferred };
         case "dues": {
           const r = c.retailer?.retailerId ? st.retailers.find((x) => x.id === c.retailer!.retailerId)! : null;
           return { key: k(), kind: "answer", icon: "book", title: r ? (lang === "hi" ? r.nameHi : r.name) : t("totalDues"), text: duesReply(r, ctx, lang), speech: duesReply(r, ctx, sl), href: "/dues" };
         }
         case "stock": {
           const p = c.productId ? st.products.find((x) => x.id === c.productId)! : null;
-          return { key: k(), kind: "answer", icon: "box", title: p ? (lang === "hi" ? p.nameHi : p.name) : t("lowStock"), text: stockReply(p, st.products, lang), speech: stockReply(p, st.products, sl), href: "/stock" };
+          const lv = stockLevels(st.products, st.orders, st.stockMoves);
+          return { key: k(), kind: "answer", icon: "box", title: p ? (lang === "hi" ? p.nameHi : p.name) : t("lowStock"), text: stockReply(p, st.products, lang, lv), speech: stockReply(p, st.products, sl, lv), href: "/stock" };
         }
         case "visit":
           return { key: k(), kind: "visit", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, outcome: c.outcome, followUpDays: c.followUpDays, note: c.note };
@@ -116,7 +133,11 @@ export default function OrderPage() {
         if (!d.retailerId) parts.push(sl === "hi" ? "कौनसी दुकान?" : "Which shop?");
         const ok = d.items.filter((i) => i.productId).map((i) => ({ productId: i.productId!, qty: i.qty, price: pm[i.productId!].price, gst: pm[i.productId!].gst, p: pm[i.productId!] }));
         if (ok.length) parts.push(orderReadback(d.retailerId ? rm[d.retailerId] : undefined, ok, sl));
-        if (d.items.some((i) => !i.productId)) parts.push(`${sl === "hi" ? "कौनसा सामान?" : "Which product?"} “${d.items.filter((i) => !i.productId).map((i) => i.phrase).join(", ")}”`);
+        for (const i of d.items.filter((x) => !x.productId)) {
+          const opts = (i.ask ?? []).slice(0, 3).map((id) => (sl === "hi" ? pm[id]?.nameHi : pm[id]?.name)).filter(Boolean);
+          parts.push(opts.length ? `“${i.phrase}” — ${opts.join(sl === "hi" ? " या " : " or ")}?` : `${sl === "hi" ? "कौनसा सामान?" : "Which product?"} “${i.phrase}”`);
+        }
+        if (d.excluded.length) parts.push(sl === "hi" ? `${d.excluded.map((x) => (x.productId ? pm[x.productId]?.nameHi : x.phrase)).join(", ")} नहीं भेजेंगे।` : `Not sending ${d.excluded.map((x) => (x.productId ? pm[x.productId]?.name : x.phrase)).join(", ")}.`);
       }
       if (d.kind === "payment" && d.status === "pending" && d.amount) parts.push(paymentReadback(d.retailerId ? rm[d.retailerId] : undefined, d.amount, d.mode, sl));
       if (d.kind === "visit" && d.status === "pending") {
@@ -282,7 +303,9 @@ export default function OrderPage() {
   // ---------- corrections → learning (side effects stay outside state updaters) ----------
   const pickProduct = (id: string) => {
     if (!picker || picker.type !== "product") return;
-    const { dkey, ikey } = picker;
+    chooseProduct(picker.dkey, picker.ikey, id);
+  };
+  const chooseProduct = (dkey: string, ikey: string | undefined, id: string) => {
     const d = drafts.find((x) => x.key === dkey);
     if (!d || d.kind !== "order") return;
     if (!ikey) {
@@ -293,14 +316,17 @@ export default function OrderPage() {
     if (!item) return;
     const learnIt = !!item.phrase && item.productId !== id;
     if (learnIt) {
-      s.learn("product", item.phrase, id);
+      s.learn("product", item.phrase, id, transcript);
       const p = productById[id];
-      toast(<span>🧠 {lang === "hi" ? "सीख लिया" : "Learned"}: “{item.phrase}” → {lang === "hi" ? p.nameHi : p.name}</span>, "learn");
+      const pending = useStore.getState().users.find((u) => u.id === useStore.getState().currentUserId)?.role !== "owner";
+      toast(<span>🧠 {lang === "hi" ? "सीख लिया" : "Learned"}: “{item.phrase}” → {lang === "hi" ? p.nameHi : p.name}{pending ? (lang === "hi" ? " · मालिक की मंज़ूरी के बाद पूरी टीम को मिलेगा" : " · shared with the team once the owner approves") : (lang === "hi" ? " · पूरी टीम के लिए" : " · for the whole team")}</span>, "learn");
       if (logId.current) s.markCorrected(logId.current);
     }
     update(dkey, (x) => x.kind === "order" ? {
       ...x,
-      items: x.items.map((i) => (i.key !== ikey ? i : learnIt ? { ...i, productId: id, source: "learned", confidence: 1, justLearned: true } : { ...i, productId: id })),
+      items: x.items.map((i) => (i.key !== ikey ? i : learnIt
+        ? { ...i, productId: id, source: "learned", confidence: 1, justLearned: true, ask: undefined, reasons: [{ tone: "ok", text: { hi: `आपने सिखाया: “${i.phrase}” = ${productById[id]?.nameHi}`, en: `You taught: “${i.phrase}” = ${productById[id]?.name}` } }] }
+        : { ...i, productId: id, ask: undefined })),
     } : x);
   };
   const pickRetailer = (id: string) => {
@@ -309,7 +335,7 @@ export default function OrderPage() {
     if (!d || d.kind === "answer") return;
     const learnIt = !!d.retailerPhrase && d.retailerId !== id;
     if (learnIt) {
-      s.learn("retailer", d.retailerPhrase, id);
+      s.learn("retailer", d.retailerPhrase, id, transcript);
       if (logId.current) s.markCorrected(logId.current);
       toast(<span>🧠 {lang === "hi" ? "सीख लिया" : "Learned"}: “{d.retailerPhrase}” → {retailerById[id].name}</span>, "learn");
     }
@@ -363,8 +389,10 @@ export default function OrderPage() {
             <span className="text-indigo">
               {cloud.progress != null
                 ? (lang === "hi" ? `आवाज़ मॉडल डाउनलोड… ${Math.round(cloud.progress)}%` : `Downloading speech model… ${Math.round(cloud.progress)}%`)
-                : lang === "hi" ? "समझ रहा हूँ…" : "Understanding…"}
+                : t("understanding")}
             </span>
+          ) : celebrate ? (
+            <span className="text-leaf">{t("recorded")}</span>
           ) : phase === "speaking" ? (
             <span className="text-indigo">🔊 …</span>
           ) : micAvailable ? t("tapToSpeak") : <span className="text-sm text-khata">{t("noMic")}</span>}
@@ -412,6 +440,8 @@ export default function OrderPage() {
           <p className="text-sm">{lang === "hi" ? "ऑर्डर, पेमेंट, डिलीवरी, विज़िट या सवाल" : "Orders, payments, deliveries, visits or questions"}</p>
         </div>
       )}
+      {/* ---------- what Khatu understood ---------- */}
+      {drafts.some((d) => d.kind !== "answer") && <Understood drafts={drafts} />}
       {/* ---------- results ---------- */}
       {drafts.map((d) => {
         if (d.kind === "answer")
@@ -439,6 +469,7 @@ export default function OrderPage() {
             update={update}
             onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })}
             onPickProduct={(ikey) => setPicker({ type: "product", dkey: d.key, ikey })}
+            onChoose={(ikey, id) => chooseProduct(d.key, ikey, id)}
           />
         );
       })}
@@ -484,8 +515,49 @@ function SourceBadge({ source, confidence, justLearned }: { source: Src; confide
   return null;
 }
 
-function OrderCard({ d, update, onPickRetailer, onPickProduct }: {
-  d: DOrder; update: (key: string, fn: (d: Draft) => Draft) => void; onPickRetailer: () => void; onPickProduct: (ikey?: string) => void;
+function ReasonLine({ r }: { r: Reason }) {
+  const { lang } = useT();
+  const icon = { ok: "✓", warn: "!", bad: "✕", info: "i" }[r.tone];
+  const cls = { ok: "text-leaf", warn: "text-saffron", bad: "text-khata", info: "text-indigo" }[r.tone];
+  return (
+    <span className="flex items-start gap-1.5 text-xs leading-snug text-ink-2">
+      <span className={`mt-px grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full text-[9px] font-black ${cls} ring-1 ring-current`}>{icon}</span>
+      <span>{r.text[lang]}</span>
+    </span>
+  );
+}
+
+/** Header that tells the user, in one line, everything Khatu is about to do. */
+function Understood({ drafts }: { drafts: Draft[] }) {
+  const { lang } = useT();
+  const orders = drafts.filter((d): d is DOrder => d.kind === "order");
+  const pays = drafts.filter((d) => d.kind === "payment").length;
+  const excl = orders.reduce((n, o) => n + o.excluded.length, 0);
+  const asks = orders.reduce((n, o) => n + o.items.filter((i) => !i.productId).length, 0);
+  const field = drafts.filter((d) => d.kind === "visit" || d.kind === "delivery").length;
+  const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
+  const bits = [
+    orders.length && L(`${orders.length} ऑर्डर (${orders.reduce((n, o) => n + o.items.length, 0)} सामान)`, `${orders.length} order${orders.length > 1 ? "s" : ""} (${orders.reduce((n, o) => n + o.items.length, 0)} items)`),
+    pays && L(`${pays} पेमेंट`, `${pays} payment${pays > 1 ? "s" : ""}`),
+    excl && L(`${excl} मना`, `${excl} exclusion${excl > 1 ? "s" : ""}`),
+    field && L(`${field} फ़ील्ड अपडेट`, `${field} field update${field > 1 ? "s" : ""}`),
+  ].filter(Boolean);
+  return (
+    <div className="rise flex items-center gap-3 rounded-2xl bg-ink px-4 py-3 text-white">
+      <span className="text-xl" aria-hidden>🧠</span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-bold">{L("Khatu ने समझा", "Khatu understood")}</p>
+        <p className="truncate text-xs opacity-80">{bits.join(" · ")}</p>
+      </div>
+      <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${asks ? "bg-marigold text-white" : "bg-leaf text-white"}`}>
+        {asks ? L(`${asks} सवाल`, `${asks} to check`) : L("जाँच के लिए तैयार", "Ready to review")}
+      </span>
+    </div>
+  );
+}
+
+function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose }: {
+  d: DOrder; update: (key: string, fn: (d: Draft) => Draft) => void; onPickRetailer: () => void; onPickProduct: (ikey?: string) => void; onChoose: (ikey: string, id: string) => void;
 }) {
   const { t, lang } = useT();
   const s = useStore();
@@ -508,6 +580,8 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct }: {
             {!saved && d.status === "pending" && <Icon name="edit" className="h-4 w-4 text-ink-3" />}
           </span>
           {d.retailerPhrase && <span className="block text-xs text-ink-3">{t("heard")}: “{d.retailerPhrase}” {d.retailerSource === "learned" && "🧠"}</span>}
+          {d.inferred && <span className="block text-xs text-indigo">{lang === "hi" ? "पिछली बात से दुकान ली" : "Shop taken from the earlier sentence"}</span>}
+          {d.repeatOf && <span className="block text-xs text-indigo">{lang === "hi" ? `पिछला बिल ${d.repeatOf} दोहराया` : `Repeating ${d.repeatOf}`}</span>}
         </button>
         {d.status === "cancelled" && <Badge tone="bad">{t("cancel")}</Badge>}
       </div>
@@ -517,7 +591,8 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct }: {
           const p = i.productId ? productById[i.productId] : undefined;
           return (
             <li key={i.key} className="flex items-center gap-2 py-2">
-              <button disabled={d.status !== "pending"} onClick={() => onPickProduct(i.key)} className={`min-w-0 flex-1 rounded-lg px-2 py-1 text-left -ml-2 ${!p ? "bg-khata-2" : "hover:bg-paper"}`}>
+              <div className="min-w-0 flex-1">
+              <button disabled={d.status !== "pending"} onClick={() => onPickProduct(i.key)} className={`w-full rounded-lg px-2 py-1 text-left -ml-2 ${!p ? "bg-khata-2" : "hover:bg-paper"}`}>
                 <span className="flex flex-wrap items-center gap-1.5 font-semibold">
                   {p ? (lang === "hi" ? p.nameHi : p.name) : <span className="text-khata">{t("unknownProduct")}</span>}
                   <SourceBadge source={i.source} confidence={i.confidence} justLearned={i.justLearned} />
@@ -526,11 +601,24 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct }: {
                   {i.phrase && <>“{i.phrase}” · </>}{p ? `${inr(p.price)}/${p.unit} · GST ${p.gst}%` : lang === "hi" ? "दबाकर चुनिए" : "tap to choose"}
                 </span>
               </button>
+              {d.status === "pending" && !p && i.ask && i.ask.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {i.ask.map((id) => productById[id] && (
+                    <button key={id} onClick={() => onChoose(i.key, id)} className="min-h-9 rounded-full border border-marigold/50 bg-marigold-2 px-3 py-1 text-sm font-semibold text-saffron">
+                      {lang === "hi" ? productById[id].nameHi : productById[id].name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {d.status === "pending" && i.reasons && i.reasons.length > 0 && (
+                <div className="mt-1 space-y-0.5">{i.reasons.map((r, n) => <ReasonLine key={n} r={r} />)}</div>
+              )}
+              </div>
               {d.status === "pending" ? (
                 <div className="flex items-center gap-1">
-                  <button onClick={() => (i.qty <= 0.5 ? remove(i.key) : setQty(i.key, -1))} className="grid h-8 w-8 place-items-center rounded-full border border-line" aria-label="Less"><Icon name={i.qty <= 0.5 ? "x" : "minus"} className="h-4 w-4" /></button>
+                  <button onClick={() => (i.qty <= 0.5 ? remove(i.key) : setQty(i.key, -1))} className="grid h-10 w-10 place-items-center rounded-full border border-line" aria-label="Less"><Icon name={i.qty <= 0.5 ? "x" : "minus"} className="h-4 w-4" /></button>
                   <span className="w-12 text-center font-bold num">{i.qty}<span className="block text-[10px] font-medium text-ink-3">{p?.unit}</span></span>
-                  <button onClick={() => setQty(i.key, 1)} className="grid h-8 w-8 place-items-center rounded-full border border-line" aria-label="More"><Icon name="plus" className="h-4 w-4" /></button>
+                  <button onClick={() => setQty(i.key, 1)} className="grid h-10 w-10 place-items-center rounded-full border border-line" aria-label="More"><Icon name="plus" className="h-4 w-4" /></button>
                 </div>
               ) : (
                 <span className="font-semibold num">{i.qty} {p?.unit}</span>
@@ -541,7 +629,19 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct }: {
         })}
       </ul>
       {d.status === "pending" && (
-        <button onClick={() => onPickProduct()} className="mt-1 text-sm font-semibold text-saffron">+ {t("addItem")}</button>
+        <button onClick={() => onPickProduct()} className="mt-1 min-h-10 text-sm font-semibold text-saffron">+ {t("addItem")}</button>
+      )}
+      {d.excluded.length > 0 && (
+        <div className="mt-2 rounded-xl bg-khata-2/60 px-3 py-2 text-sm">
+          <span className="font-bold text-khata">{lang === "hi" ? "नहीं भेजना:" : "Not to send:"} </span>
+          {d.excluded.map((x) => (x.productId ? (lang === "hi" ? productById[x.productId]?.nameHi : productById[x.productId]?.name) : `“${x.phrase}”`)).join(", ")}
+        </div>
+      )}
+      {d.status === "pending" && (
+        <div className="mt-3 space-y-1 rounded-xl border border-line bg-paper/60 p-3">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-ink-3">{lang === "hi" ? "Khatu की जाँच" : "Khatu's checks"}</p>
+          {validateOrder(d.retailerId, d.items, ctxOf(s)).map((r, n) => <ReasonLine key={n} r={r} />)}
+        </div>
       )}
       <div className="mt-3 flex items-end justify-between border-t border-dashed border-line pt-3">
         <span className="text-xs text-ink-3">{d.items.length} {t("items")} · GST {inr(tot.tax, 2)}</span>
@@ -555,7 +655,7 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct }: {
           <Link href={`/invoice#${order.id}`} className="flex items-center justify-center gap-1.5 rounded-xl border border-line py-2.5 font-semibold"><Icon name="print" className="h-4 w-4" />{t("viewInvoice")}</Link>
           <a
             href={waLink(whatsappText(order, r, s.distributor, productById, retailerLedger(r.id, s.orders, s.payments, s.openings).balance, typeof window !== "undefined" ? window.location.origin : ""))}
-            target="_blank" rel="noreferrer"
+            target="_blank" rel="noreferrer" onClick={() => s.markShared(order.id)}
             className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1fa855] py-2.5 font-semibold text-white"
           >
             <Icon name="whatsapp" className="h-4 w-4" />WhatsApp
@@ -601,6 +701,11 @@ function PaymentCard({ d, update, onPickRetailer }: { d: DPayment; update: (key:
               </button>
             ))}
           </div>
+          {d.status === "pending" && (
+            <div className="mt-2 space-y-0.5">
+              {planPayment(d.retailerId, d.amount, d.mode, ctxOf(s), d.inferred).reasons.map((x, n) => <ReasonLine key={n} r={x} />)}
+            </div>
+          )}
           {r && <p className="mt-2 text-sm text-ink-2">{t("balance")}: <b className="num">{inr(bal)}</b>{d.status === "pending" && d.amount ? <> → <b className="num text-leaf">{inr(bal - d.amount)}</b></> : null}</p>}
         </div>
       </div>

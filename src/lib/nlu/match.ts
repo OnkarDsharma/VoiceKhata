@@ -8,6 +8,8 @@ export interface MatchResult {
   confidence: number;
   source: "learned" | "fuzzy" | "none";
   alternatives: string[];
+  /** confidence of each alternative, same order */
+  altConfidence?: number[];
 }
 
 interface Entry { id: string; k: string }
@@ -67,8 +69,8 @@ export function createMatcher(
       return search(index, q);
     };
     if (learnedMap[key]) {
-      const alts = results().map((r) => r.id).filter((id) => id !== learnedMap[key]).slice(0, 4);
-      return { id: learnedMap[key], confidence: 1, source: "learned", alternatives: alts };
+      const rs = results().filter((r) => r.id !== learnedMap[key]).slice(0, 4);
+      return { id: learnedMap[key], confidence: 1, source: "learned", alternatives: rs.map((r) => r.id), altConfidence: rs.map((r) => Math.max(0, 1 - r.score)) };
     }
     const res = results();
     if (!res.length) return { id: null, confidence: 0, source: "none", alternatives: [] };
@@ -79,6 +81,7 @@ export function createMatcher(
       confidence,
       source: confidence >= 0.45 ? "fuzzy" : "none",
       alternatives: res.slice(confidence >= 0.45 ? 1 : 0, 5).map((r) => r.id),
+      altConfidence: res.slice(confidence >= 0.45 ? 1 : 0, 5).map((r) => Math.max(0, 1 - r.score)),
     };
   }
 

@@ -1,12 +1,15 @@
 import { db, notConfigured, verifyWorkspace } from "@/lib/server/env";
 
 interface Rec { kind: string; id: string; data: unknown; updatedAt: number }
-const KINDS = new Set(["product", "retailer", "order", "payment", "visit", "user", "alias", "distributor"]);
+const KINDS = new Set(["product", "retailer", "order", "payment", "visit", "user", "alias", "distributor", "move", "event"]);
 
 /**
  * Two-way sync. Client pushes changed records and receives everything other
  * devices pushed since its last pull (by server-side synced_at, so device clock
- * skew doesn't matter). Conflicts resolve last-write-wins on updatedAt.
+ * skew doesn't matter). Record ids are client-generated and unique, so a retried
+ * push is idempotent. Money and stock are append-only (payments, orders, stock
+ * moves, audit events); clients merge status fields monotonically (a voided or
+ * delivered record never goes back), so offline phones can't overwrite each other.
  */
 export async function POST(req: Request) {
   const sb = db();

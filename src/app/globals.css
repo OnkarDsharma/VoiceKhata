@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 :root {
-  --paper: #fbf6ec;
+  --paper: #f6f3eb;
   --card: #ffffff;
-  --ink: #1d2438;
-  --ink-2: #4b5368;
-  --ink-3: #8a8f9e;
-  --line: #ebe3d3;
-  --marigold: #e8890c;
+  --ink: #1d263b;
+  --ink-2: #485166;
+  --ink-3: #7d8496;
+  --line: #e7e1d3;
+  --marigold: #e98a19;
   --marigold-2: #fff1db;
   --saffron-deep: #b45f06;
   --leaf: #157347;
@@ -33,13 +33,14 @@
   --color-khata: var(--khata);
   --color-khata-2: var(--khata-2);
   --color-indigo: var(--indigo);
-  --font-sans: var(--font-mukta), system-ui, sans-serif;
-  --font-display: var(--font-yatra), var(--font-mukta), serif;
+  /* Inter for Latin + figures, Noto Sans Devanagari for Hindi */
+  --font-sans: var(--font-inter), var(--font-deva), system-ui, sans-serif;
+  --font-display: var(--font-yatra), var(--font-deva), serif;
 }
 
 html, body { background: var(--paper); color: var(--ink); }
-body { font-family: var(--font-sans); -webkit-tap-highlight-color: transparent; }
-.num { font-variant-numeric: tabular-nums; }
+body { font-family: var(--font-sans); font-size: 15px; -webkit-tap-highlight-color: transparent; }
+.num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
 
 /* ruled khata-paper texture for hero cards */
 .ruled {

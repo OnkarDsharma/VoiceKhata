@@ -1,4 +1,4 @@
-import type { Distributor, Opening, Order, OrderItem, Payment, Product, Retailer } from "./types";
+import type { Distributor, Opening, Order, OrderItem, Payment, Product, Retailer, StockMove } from "./types";
 
 export const DAY = 86_400_000;
 export const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -52,12 +52,14 @@ export interface Ledger {
   oldestUnpaidAt: number | null;
 }
 
+export const live = <T extends { voidedAt?: number }>(xs: T[]) => xs.filter((x) => !x.voidedAt);
+
 export function retailerLedger(rid: string, orders: Order[], payments: Payment[], openings: Opening[]): Ledger {
   const bills = [
     ...openings.filter((o) => o.retailerId === rid).map((o) => ({ at: o.date, amt: o.amount })),
-    ...orders.filter((o) => o.retailerId === rid).map((o) => ({ at: o.createdAt, amt: orderTotals(o).total })),
+    ...live(orders).filter((o) => o.retailerId === rid).map((o) => ({ at: o.createdAt, amt: orderTotals(o).total })),
   ].sort((a, b) => a.at - b.at);
-  const pays = payments.filter((p) => p.retailerId === rid);
+  const pays = live(payments).filter((p) => p.retailerId === rid);
   const billed = bills.reduce((s, b) => s + b.amt, 0);
   const paid = pays.reduce((s, p) => s + p.amount, 0);
   let remaining = paid;
@@ -86,11 +88,60 @@ export const inr = (n: number, decimals = 0) =>
 export const startOfDay = (ts: number) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
 
 export function daySales(orders: Order[], dayStart: number) {
-  const list = orders.filter((o) => o.createdAt >= dayStart && o.createdAt < dayStart + DAY);
+  const list = live(orders).filter((o) => o.createdAt >= dayStart && o.createdAt < dayStart + DAY);
   return { count: list.length, total: list.reduce((s, o) => s + orderTotals(o).total, 0) };
 }
 
-export const lowStock = (products: Product[]) => products.filter((p) => p.stock <= p.reorder).sort((a, b) => a.stock / a.reorder - b.stock / b.reorder);
+export interface StockLevel { onHand: number; reserved: number; available: number }
+
+/**
+ * Stock is derived, never overwritten: on-hand = opening + append-only moves
+ * (deliveries out, counts, receipts); reserved = confirmed bills not yet delivered.
+ * So a confirmed order can't deduct stock twice, and offline phones can't clobber it.
+ */
+export function stockLevels(products: Product[], orders: Order[], moves: StockMove[] = []): Record<string, StockLevel> {
+  const out: Record<string, StockLevel> = {};
+  for (const p of products) out[p.id] = { onHand: p.stock, reserved: 0, available: p.stock };
+  for (const m of moves) if (out[m.productId]) out[m.productId].onHand += m.delta;
+  for (const o of live(orders)) {
+    if (o.source === "seed" || o.delivery?.status === "delivered") continue;
+    for (const it of o.items) if (out[it.productId]) out[it.productId].reserved += it.qty;
+  }
+  for (const k in out) {
+    const l = out[k];
+    l.onHand = r2(l.onHand); l.reserved = r2(l.reserved); l.available = r2(l.onHand - l.reserved);
+  }
+  return out;
+}
+
+export const lowStock = (products: Product[], levels?: Record<string, StockLevel>) => {
+  const av = (p: Product) => levels?.[p.id]?.available ?? p.stock;
+  return products.filter((p) => av(p) <= p.reorder).sort((a, b) => av(a) / a.reorder - av(b) / b.reorder);
+};
+
+/** FIFO: which bills a payment settles (oldest first), for "purane udhaar mein laga dena". */
+export function allocatePayment(rid: string, amount: number, orders: Order[], payments: Payment[], openings: Opening[]) {
+  const bills = [
+    ...openings.filter((o) => o.retailerId === rid).map((o) => ({ label: "Opening balance", at: o.date, amt: o.amount })),
+    ...live(orders).filter((o) => o.retailerId === rid).map((o) => ({ label: o.invoiceNo, at: o.createdAt, amt: orderTotals(o).total })),
+  ].sort((a, b) => a.at - b.at);
+  let paid = live(payments).filter((p) => p.retailerId === rid).reduce((a, p) => a + p.amount, 0);
+  const open: { label: string; at: number; due: number }[] = [];
+  for (const b of bills) {
+    if (paid >= b.amt) { paid -= b.amt; continue; }
+    open.push({ label: b.label, at: b.at, due: r2(b.amt - paid) });
+    paid = 0;
+  }
+  let left = amount;
+  const settles: { label: string; at: number; amount: number; full: boolean }[] = [];
+  for (const b of open) {
+    if (left <= 0) break;
+    const take = Math.min(left, b.due);
+    settles.push({ label: b.label, at: b.at, amount: r2(take), full: take >= b.due });
+    left = r2(left - take);
+  }
+  return { settles, advance: left > 0 ? left : 0 };
+}
 
 interface BriefingInput {
   distributor: Distributor;
@@ -99,6 +150,7 @@ interface BriefingInput {
   orders: Order[];
   payments: Payment[];
   openings: Opening[];
+  stockMoves?: StockMove[];
   now?: number;
 }
 
@@ -111,7 +163,7 @@ export function briefing(s: BriefingInput) {
   const ledgers = s.retailers.map((r) => ({ r, l: retailerLedger(r.id, s.orders, s.payments, s.openings) }));
   const totalDues = ledgers.reduce((a, x) => a + Math.max(0, x.l.balance), 0);
   const worst = ledgers.filter((x) => x.l.balance > 0).sort((a, b) => (daysSince(b.l.oldestUnpaidAt, now) ?? 0) - (daysSince(a.l.oldestUnpaidAt, now) ?? 0) || b.l.balance - a.l.balance)[0];
-  const low = lowStock(s.products).slice(0, 2);
+  const low = lowStock(s.products, stockLevels(s.products, s.orders, s.stockMoves)).slice(0, 2);
   const n = (x: number) => Math.round(x).toLocaleString("en-IN");
   const owner = s.distributor.owner;
 

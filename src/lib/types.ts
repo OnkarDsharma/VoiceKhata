@@ -88,6 +88,12 @@ export interface Order {
   /** ms from first word spoken to order confirmed (pilot metric) */
   captureMs?: number;
   delivery?: Delivery;
+  /** Cancelled bills stay in the books (audit) but stop counting. Never deleted. */
+  voidedAt?: number;
+  voidedBy?: string;
+  voidReason?: string;
+  /** When the bill was shared on WhatsApp (radar flags unsent voice bills) */
+  sharedAt?: number;
   updatedAt?: number;
 }
 
@@ -100,7 +106,40 @@ export interface Payment {
   source: "voice" | "manual" | "seed" | "delivery" | "gateway" | "sync";
   createdBy?: string;
   ref?: string;
+  /**
+   * Cash in hand and gateway-confirmed payments are verified. UPI/cheque that
+   * someone only *said* was paid stays unverified until the owner checks it.
+   */
+  verified?: boolean;
+  verifiedBy?: string;
+  voidedAt?: number;
+  voidedBy?: string;
   updatedAt?: number;
+}
+
+/** Append-only stock movement. On-hand stock = opening stock + sum(moves). */
+export interface StockMove {
+  id: string;
+  productId: string;
+  delta: number;
+  reason: "delivery" | "count" | "receive" | "return";
+  ref?: string;
+  at: number;
+  by?: string;
+  note?: string;
+}
+
+/** Append-only audit trail: who did what, when, from where. */
+export interface AuditEvent {
+  id: string;
+  at: number;
+  by?: string;
+  type:
+    | "order.create" | "order.void" | "order.share" | "payment.create" | "payment.verify" | "payment.void"
+    | "delivery.update" | "visit.create" | "stock.count" | "memory.learn" | "memory.approve" | "memory.revoke" | "import";
+  source?: "voice" | "manual" | "gateway" | "sync" | "seed" | "delivery";
+  summary: string;
+  ref?: string;
 }
 
 export interface Opening {
@@ -127,6 +166,14 @@ export interface LearnedAlias {
   kind: "product" | "retailer";
   targetId: string;
   at: number;
+  /** Who taught it. Owner's corrections are approved immediately; others wait for approval. */
+  by?: string;
+  status?: "approved" | "pending" | "revoked";
+  reviewedBy?: string;
+  reviewedAt?: number;
+  /** The full sentence the correction came from (for explainability) */
+  example?: string;
+  uses?: number;
 }
 
 export interface VoiceLog {

@@ -10,7 +10,7 @@ import { upiLink, whatsappText, waLink } from "@/lib/share";
 import { useIntegrations } from "@/lib/sync";
 import { useState } from "react";
 import { toast } from "@/components/ui";
-import { useMaps, useStore } from "@/lib/store";
+import { can, useCurrentUser, useMaps, useStore } from "@/lib/store";
 import { useHash } from "@/lib/useHash";
 
 const words = (n: number) => {
@@ -34,6 +34,7 @@ export default function InvoicePage() {
   const s = useStore();
   const { productById, retailerById } = useMaps();
   const integ = useIntegrations();
+  const me = useCurrentUser();
   const [payUrl, setPayUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const order = s.orders.find((o) => o.id === id) ?? (id ? undefined : [...s.orders].sort((a, b) => b.createdAt - a.createdAt)[0]);
@@ -75,7 +76,7 @@ export default function InvoicePage() {
   return (
     <div className="space-y-3 pt-2 lg:mx-auto lg:max-w-3xl">
       <div className="no-print grid grid-cols-2 gap-2">
-        <a href={waLink(wa)} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1fa855] py-3 font-bold text-white">
+        <a href={waLink(wa)} onClick={() => s.markShared(order.id)} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1fa855] py-3 font-bold text-white">
           <Icon name="whatsapp" className="h-5 w-5" />{t("sendWhatsApp")}
         </a>
         <button onClick={() => window.print()} className="flex items-center justify-center gap-1.5 rounded-xl border border-line bg-card py-3 font-bold">
@@ -89,11 +90,22 @@ export default function InvoicePage() {
         {integ.whatsapp && r.phone && s.workspace && (
           <button disabled={busy === "wa"} onClick={sendBusiness} className="flex items-center justify-center gap-1.5 rounded-xl border border-[#1fa855]/40 bg-card py-2.5 text-sm font-bold text-[#167a3e]"><Icon name="send" className="h-4 w-4" />{busy === "wa" ? "…" : `WhatsApp API → ${r.phone.slice(-4)}`}</button>
         )}
+        {!order.voidedAt && order.delivery?.status !== "delivered" && can(me?.role, "void") && (
+          <button onClick={() => { const why = prompt(L("रद्द करने का कारण?", "Reason for cancelling?"), L("गलत ऑर्डर", "Wrong order")); if (why && s.voidOrder(order.id, why)) toast(L("बिल रद्द — रिकॉर्ड में रहेगा", "Bill cancelled — kept in the log"), "warn"); }} className="col-span-2 rounded-xl border border-khata/30 py-2.5 text-sm font-bold text-khata">
+            {L("बिल रद्द करें", "Cancel bill")}
+          </button>
+        )}
         {r.gstin && (
-          <button onClick={downloadEinvoice} className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border border-line bg-card py-2.5 text-sm font-bold"><Icon name="download" className="h-4 w-4" />{L("e-Invoice JSON (IRP के लिए)", "e-Invoice JSON (for IRP upload)")}</button>
+          <button onClick={downloadEinvoice} className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border border-line bg-card py-2.5 text-sm font-bold"><Icon name="download" className="h-4 w-4" />{L("e-Invoice JSON तैयार करें (IRP पर अपलोड के लिए — IRN अभी नहीं)", "Prepare e-invoice JSON (for IRP upload — not yet registered, no IRN)")}</button>
         )}
       </div>
 
+      {order.voidedAt && (
+        <div className="rounded-2xl border border-khata/30 bg-khata-2 px-4 py-3 text-sm text-khata">
+          <b>{L("यह बिल रद्द है", "This bill is cancelled")}</b> · {new Date(order.voidedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} · {order.voidReason}
+          <span className="block text-xs">{L("रिकॉर्ड के लिए रखा गया है; उधार और स्टॉक में नहीं गिना जाता।", "Kept for the record; not counted in dues or stock.")}</span>
+        </div>
+      )}
       <article className="print-sheet rounded-2xl border border-line bg-white p-4 text-[13px] shadow-sm">
         <header className="flex items-start justify-between gap-3 border-b-2 border-ink pb-3">
           <div>

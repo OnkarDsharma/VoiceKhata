@@ -67,15 +67,16 @@ export default function DuesPage() {
 function LedgerSheet({ rid, onClose }: { rid: string | null; onClose: () => void }) {
   const { t, lang } = useT();
   const s = useStore();
+  const me = useCurrentUser();
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState<Payment["mode"]>("cash");
   const r = s.retailers.find((x) => x.id === rid);
   if (!r) return null;
   const l = retailerLedger(r.id, s.orders, s.payments, s.openings);
   const entries = [
-    ...s.openings.filter((o) => o.retailerId === r.id).map((o) => ({ at: o.date, label: lang === "hi" ? "पिछला बाकी" : "Opening balance", debit: o.amount, credit: 0, href: undefined as string | undefined })),
-    ...s.orders.filter((o) => o.retailerId === r.id).map((o) => ({ at: o.createdAt, label: `${o.source === "voice" ? "🎤 " : ""}${o.invoiceNo}`, debit: orderTotals(o).total, credit: 0, href: `/invoice#${o.id}` })),
-    ...s.payments.filter((p) => p.retailerId === r.id).map((p) => ({ at: p.createdAt, label: `${p.source === "voice" ? "🎤 " : ""}${p.mode.toUpperCase()}`, debit: 0, credit: p.amount, href: undefined })),
+    ...s.openings.filter((o) => o.retailerId === r.id).map((o) => ({ at: o.date, label: lang === "hi" ? "पिछला बाकी" : "Opening balance", debit: o.amount, credit: 0, href: undefined as string | undefined, pay: undefined as Payment | undefined, voided: false })),
+    ...s.orders.filter((o) => o.retailerId === r.id).map((o) => ({ at: o.createdAt, label: `${o.source === "voice" ? "🎤 " : ""}${o.invoiceNo}`, debit: orderTotals(o).total, credit: 0, href: `/invoice#${o.id}`, pay: undefined, voided: !!o.voidedAt })),
+    ...s.payments.filter((p) => p.retailerId === r.id).map((p) => ({ at: p.createdAt, label: `${p.source === "voice" ? "🎤 " : ""}${p.mode.toUpperCase()}${p.ref ? ` · ${p.ref}` : ""}`, debit: 0, credit: p.amount, href: undefined, pay: p, voided: !!p.voidedAt })),
   ].sort((a, b) => b.at - a.at);
 
   const save = () => {
@@ -111,10 +112,19 @@ function LedgerSheet({ rid, onClose }: { rid: string | null; onClose: () => void
         <RetailerDetails key={r.id} rid={r.id} />
         <ul className="divide-y divide-line text-sm">
           {entries.map((e, i) => (
-            <li key={i} className="flex items-center justify-between gap-2 py-2">
+            <li key={i} className={`flex items-center justify-between gap-2 py-2 ${e.voided ? "opacity-50 line-through" : ""}`}>
               <span>
                 {e.href ? <Link href={e.href} className="font-semibold text-indigo">{e.label}</Link> : <span className="font-semibold">{e.label}</span>}
                 <span className="block text-xs text-ink-3">{new Date(e.at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span>
+                {e.pay && !e.voided && !e.pay.verified && (
+                  <span className="mt-0.5 flex items-center gap-2 no-underline">
+                    <Badge tone="warn">{lang === "hi" ? "अपुष्ट" : "unverified"}</Badge>
+                    {can(me?.role, "approve") && <>
+                      <button onClick={() => { s.verifyPayment(e.pay!.id); toast(lang === "hi" ? "बैंक में मिला ✓" : "Verified ✓"); }} className="text-xs font-semibold text-leaf underline">{lang === "hi" ? "बैंक में मिला" : "Verify"}</button>
+                      <button onClick={() => { if (confirm(lang === "hi" ? "यह पेमेंट वापस लें? रिकॉर्ड में रहेगा।" : "Reverse this payment? It stays in the log.")) s.voidPayment(e.pay!.id); }} className="text-xs font-semibold text-khata underline">{lang === "hi" ? "नहीं मिला" : "Not received"}</button>
+                    </>}
+                  </span>
+                )}
               </span>
               <span className={`font-bold num ${e.credit ? "text-leaf" : ""}`}>{e.credit ? `− ${inr(e.credit)}` : `+ ${inr(e.debit)}`}</span>
             </li>

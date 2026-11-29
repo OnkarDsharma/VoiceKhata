@@ -1,7 +1,12 @@
 # VoiceKhata — बोलो, बिल बनाओ
 
-**Voice-first ordering, GST billing and udhaar for India's distributors.**
-A salesman says *"Sharma ji ko 10 peti Parle-G aur 5 carton Maggi"*. VoiceKhata reads the order back, the salesman says *"haan"*, and the GST invoice and WhatsApp bill with a UPI link are ready in seconds.
+**Your business runs on voice. Khatu makes sure every word counts.**
+
+VoiceKhata is a voice-first operating system for India's small distributors. It doesn't just transcribe Hindi/Hinglish. It **understands the distributor's business**, **remembers how that business talks**, and **checks every transaction before it touches the books**.
+
+> *"Gupta bhai ko 2 box laal wala sabun aur 3 peti Parle-G dena. Unke 1500 rupaye cash bhi mile hain, purane udhaar mein laga dena. Maggi mat daalna."*
+>
+> **Khatu understood:** a new order for Gupta Kirana (Lifebuoy ×2 box, from learned vocabulary; Parle-G ×3, peti = carton per the catalogue), Maggi **excluded**, a ₹1,500 cash payment ("unke" = Gupta) **applied to the oldest bill**. It then checks stock, credit and duplicates, and waits for one "haan".
 
 > Theme: Livelihoods & small business · Phase 0 prototype + Phase 1 MVP
 
@@ -46,6 +51,48 @@ npm run build         # production build → deploy to Vercel as-is
 
 Seed data: 15 Indore retailers, 30 FMCG SKUs (HSN codes and GST slabs) and two weeks of generated order and payment history. Use **More → Settings → Reset demo** to start fresh.
 
+## What makes it different
+
+### 1. Transaction Intelligence: Khatu explains what it understood
+Speak several things at once and Khatu shows one review panel, **"Khatu ने समझा"**, with a reason on every line:
+
+| Understands | Example | Shown reason |
+|---|---|---|
+| Learned business vocabulary | "laal wala sabun" | *Learned term — approved by Rajesh on 29 Nov* |
+| Pack sizes / unit conversion | "96 packet Maggi", "3 peti Parle-G" | *96 packet = 1 carton (catalogue: 96 × 70g)* · *peti = carton* |
+| Shop habits | "parle" for a shop that always buys 80g | *Sharma usually takes Parle-G 80g (7 of 9 bills)* |
+| Several actions in one breath | order + payment + stock question | numbered cards |
+| Negative instructions | "Maggi mat daalna", "bina surf ke" | *Not to send: Maggi* |
+| References | "**Unke** 1500 mile" | *"unke" = Gupta Kirana (from the sentence before)* |
+| Payment allocation | "purane udhaar mein laga dena" | *Applied oldest-first: VK/26-27/0002 ₹1,500* |
+| Repeat orders | "pichhli baar wala maal" | *Repeated from VK/26-27/0130 (3 days ago)* |
+| Mid-sentence corrections | "das nahi baarah peti" | quantity 12 |
+
+**When unsure, Khatu asks instead of guessing.** For an unknown "laal wala sabun" it offers *Lux · Vim · Lifebuoy · Kurkure*. Pick one and it's learned. Before anything is saved, **Khatu's checks** verify: all products matched, stock available (after what's already booked), credit exposure, unusually large order, and duplicate-within-30-minutes.
+
+### 2. Shared Business Memory: "your business remembers"
+`/memory` holds what Khatu has learned about *this* distributor:
+- **Vocabulary** ("laal wala sabun" = Lifebuoy): who taught it, the sentence it came from, who approved it and when.
+- **Approval:** the owner's corrections apply to the whole team at once. A salesman's correction works on his own phone but **waits for owner approval** before it reaches everyone, so one slip can't corrupt the team's vocabulary.
+- **Undo and history:** revoke any term; past bills are unchanged and removed terms stay visible in history.
+- **Shop habits** (derived from bills) and **pack sizes** (from the catalogue), which Khatu uses and explains.
+- Synced across phones with the rest of the data.
+
+### 3. Exception Radar: the dashboard tells the owner what's wrong
+Instead of ten screens of numbers, **"आज ध्यान देना है"** (Needs your attention) surfaces only what needs a human:
+payment claimed but **not verified** · possible **duplicate bill** · **booked beyond stock** · **stock count mismatch** · deliveries **overdue > 24 h** · delivered **without proof** · **unusually large** order · dues **> 30 days**.
+One-tap actions (*Verified in bank*, *Cancel duplicate*) and the spoken morning briefing ends with *"आज 3 बातें ध्यान देने वाली हैं…"*.
+
+### 4. Financial reliability
+- **Append-only books.** Amounts are never edited or deleted. A wrong bill is **cancelled** (kept, struck through, with reason) and a wrong payment is **reversed**. Balances are always *derived* from entries, never stored.
+- **Derived stock.** On hand = opening + append-only **stock moves**; a confirmed bill only **reserves** stock and it leaves the godown on **delivery** (deterministic move ids → no double deduction on retry or sync). Physical counts are recorded as adjustments, not overwrites.
+- **Payments are proven, not assumed.** Cash in hand and gateway callbacks are verified. A UPI or cheque payment someone only *said* was received stays **unverified** until the owner checks the bank (or a Razorpay webhook confirms it).
+- **Audit trail** (`/activity`): every bill, payment, delivery, count and memory change, with who, when and source (voice / manual / gateway / sync).
+- **Safe sync.** Client-generated unique ids make pushes idempotent (retries can't double-post; webhook payments use the gateway's payment id). Append-only collections merge by union, and status fields merge **monotonically** (cancelled, delivered and verified never revert), so two offline phones can't overwrite each other's money.
+
+### 5. Measured accuracy, per field
+`npm run test:parser` runs a 51-utterance corpus across 12 categories (Hinglish, Devanagari, Hindi number words like *dhai / sadhe teen / sava*, negation, corrections, multi-intent, references, repeats, field work, learned vocabulary, filler speech). It reports **intent, shop, product, quantity, amount and exclusion accuracy separately**. Current result on these transcripts: 100% on all fields. This measures understanding of *clean text*; recognition errors from real speech in noisy shops have to be measured in the field (More → Pilot metrics tracks corrections per utterance).
+
 ## Phase 1: MVP for the pilot
 
 Everything below works with **no keys** on a single phone. Add the optional env vars and the same build turns into a multi-phone, production-grade setup.
@@ -58,7 +105,7 @@ Everything below works with **no keys** on a single phone. Add the optional env 
 | **Field force** | `/visits`: the day's beat sorted by longest gap, follow-ups due, voice visit logs (*"Gupta ki dukan band thi"*, *"Verma ke yahan visit kiya, kal order denge"*) | – |
 | **Delivery** | `/deliveries`: pending drops, cash/UPI collected, **retailer signature as proof of delivery**, or by voice (*"Sharma ka maal deliver ho gaya, 3000 cash mila"*), which posts straight to the ledger | – |
 | **Offline capture** | A service worker caches the app. Orders are saved on the phone and sync when the network returns. The header dot shows offline or synced | – |
-| **Proper GST invoices** | Inter-state supplies get **IGST** automatically. B2B/B2C detection from the retailer's GSTIN. **e-Invoice JSON** (IRP INV-01 v1.1 schema) to download | – |
+| **Proper GST invoices** | Inter-state supplies get **IGST** automatically. B2B/B2C detection from the retailer's GSTIN. **e-invoice JSON preparation/export** (IRP INV-01 v1.1 schema). *Not* registration: an IRN and signed QR come only from reporting to the IRP, which isn't integrated yet | – |
 | **Pilot metrics** | `/metrics`: % orders by voice, speak→invoice median (target < 2 min), accuracy without correction (target > 85%), team active today | – |
 | **Cloud sync (multi-phone)** | `/api/sync`: two-way, last-write-wins on `updatedAt`, incremental pulls by server time. Owner taps *Turn on cloud sync*, teammates join with a code/QR | Supabase |
 | **Production speech-to-text** | `/api/stt` → Sarvam AI (`saarika`) for code-mixed Hindi. Recorder with silence detection. Pick it under More → Settings | Sarvam |
@@ -126,6 +173,15 @@ scripts/test-parser.ts
 ## Deploy
 
 Push to GitHub and import the repo in Vercel with default settings. With no env vars it runs as a single-phone app. Add the env vars above to switch on sync, cloud speech, WhatsApp and payments.
+
+## Honest status
+
+Not done yet, and named plainly:
+- **Not field-validated.** No distributor pilot has run yet. The next step is 3 distributors, observing how salesmen actually speak, correction rate, billing time and manual fixes.
+- **Paid integrations** (Supabase sync, Sarvam, WhatsApp Business, Razorpay) are implemented but **not tested end-to-end** without real keys.
+- **e-invoicing:** JSON export only. No IRP submission, IRN or signed QR.
+- **Authentication:** PINs are a shared-phone lock. Production needs Supabase Auth (phone OTP), server-side role authorisation, and recovery.
+- **Retailer bill links** carry the bill in the URL hash. Production should use an opaque, revocable token served by the backend.
 
 ## Notes and limits (prototype)
 

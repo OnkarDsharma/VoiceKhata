@@ -120,7 +120,7 @@ export function Khatu({ state = "idle", size = 120, label, lang = "hi", classNam
         </g>
 
         {/* state overlays */}
-        <g className="k-zzz" fill="#8a8f9e" fontWeight="700" fontFamily="var(--font-mukta), sans-serif">
+        <g className="k-zzz" fill="#8a8f9e" fontWeight="700" fontFamily="var(--font-inter), sans-serif">
           <text x="104" y="30" fontSize="12">z</text><text x="112" y="20" fontSize="9">z</text>
         </g>
         <g className="k-dots" fill="#2f3d8f">
@@ -131,7 +131,7 @@ export function Khatu({ state = "idle", size = 120, label, lang = "hi", classNam
           <path d="M120 66 l1.5 4.5 l4.5 1.5 l-4.5 1.5 l-1.5 4.5 l-1.5 -4.5 l-4.5 -1.5 l4.5 -1.5z" />
           <path d="M24 100 l1.2 3.6 l3.6 1.2 l-3.6 1.2 l-1.2 3.6 l-1.2 -3.6 l-3.6 -1.2 l3.6 -1.2z" />
         </g>
-        <text className="k-question" x="112" y="34" fontSize="22" fontWeight="800" fill="#2f3d8f" fontFamily="var(--font-mukta), sans-serif">?</text>
+        <text className="k-question" x="112" y="34" fontSize="22" fontWeight="800" fill="#2f3d8f" fontFamily="var(--font-inter), sans-serif">?</text>
       </svg>
       {label && <figcaption className="mt-1 text-xs font-semibold text-ink-3">{LABEL[state][lang]}</figcaption>}
     </figure>

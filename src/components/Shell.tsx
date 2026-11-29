@@ -23,7 +23,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
 
   const mic: Tab = { href: "/order", icon: "mic", label: t("speak"), primary: true };
-  const more: Tab = { href: "/more", icon: "gear", label: L("और", "More"), match: ["/more", "/import", "/team", "/metrics", "/stock", "/mascot"] };
+  const more: Tab = { href: "/more", icon: "gear", label: L("और", "More"), match: ["/more", "/import", "/team", "/metrics", "/stock", "/mascot", "/memory", "/activity"] };
   const tabs: Tab[] =
     role === "salesman"
       ? [{ href: "/visits", icon: "map", label: L("बीट", "Beat") }, { href: "/orders", icon: "print", label: L("बिल", "Bills"), match: ["/orders", "/invoice"] }, mic, { href: "/dues", icon: "book", label: t("dues") }, more]
@@ -39,7 +39,9 @@ export function Shell({ children }: { children: ReactNode }) {
     { href: "/stock", icon: "box", label: t("stock") },
     ...(can(role, "import") ? [{ href: "/import", icon: "upload", label: L("इम्पोर्ट", "Import") }] : []),
     ...(can(role, "team") ? [{ href: "/team", icon: "users", label: L("टीम", "Team") }] : []),
+    { href: "/memory", icon: "bulb", label: L("कारोबार की याद", "Business memory") },
     ...(can(role, "metrics") ? [{ href: "/metrics", icon: "chart", label: L("मीट्रिक्स", "Metrics") }] : []),
+    ...(can(role, "metrics") ? [{ href: "/activity", icon: "book", label: L("गतिविधि", "Activity log") }] : []),
     { href: "/more", icon: "gear", label: L("सेटिंग्स", "Settings") },
   ];
   const isActive = (tab: Tab) => (tab.href === "/" ? path === "/" : (tab.match && tab.href !== "/more" ? tab.match : [tab.href]).some((m) => path === m || path.startsWith(m + "/")));
@@ -52,7 +54,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <div className="mx-auto flex min-h-dvh max-w-md flex-col lg:max-w-7xl lg:flex-row">
       <Toaster />
       {/* ---------- desktop sidebar ---------- */}
-      <aside className="no-print sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-line px-4 py-6 lg:flex">
+      <aside className="no-print sticky top-0 hidden h-dvh w-62 shrink-0 flex-col border-r border-line px-3.5 py-6 lg:flex">
         <Link href="/" className="px-2">
           <span className="block font-display text-3xl leading-none text-saffron">VoiceKhata</span>
           <span className="mt-1 block truncate text-xs font-medium text-ink-3">{name}</span>

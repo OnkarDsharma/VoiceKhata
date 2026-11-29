@@ -33,6 +33,8 @@ export default function MorePage() {
     { href: "/import", icon: "upload", title: L("इम्पोर्ट", "Import"), sub: "Excel · CSV · Tally · " + L("फ़ोटो", "photo"), show: can(role, "import") },
     { href: "/team", icon: "users", title: L("टीम और सिंक", "Team & sync"), sub: L("सेल्समैन, डिलीवरी, क्लाउड", "Salesmen, delivery, cloud"), show: can(role, "team") },
     { href: "/metrics", icon: "chart", title: L("पायलट मीट्रिक्स", "Pilot metrics"), sub: L("आवाज़ से ऑर्डर %, बिल में समय", "Voice share, order→invoice time"), show: can(role, "metrics") },
+    { href: "/memory", icon: "bulb", title: L("कारोबार की याद", "Business memory"), sub: L("सीखे शब्द, मंज़ूरी, दुकानों की आदतें", "Learned terms, approvals, shop habits"), show: true },
+    { href: "/activity", icon: "book", title: L("गतिविधि का रिकॉर्ड", "Activity log"), sub: L("किसने क्या किया, कब", "Who did what, when"), show: can(role, "metrics") },
     { href: "/mascot", icon: "smile", title: "Khatu", sub: L("हमारा साथी", "Meet the mascot"), show: true },
   ].filter((i) => i.show);
 

@@ -77,7 +77,10 @@ export function romanize(text: string): string {
     .replace(/rs\.?\s*(?=\d)/g, " ")
     .replace(/(\d),(?=\d)/g, "$1")
     .replace(/[-–—_/]/g, " ")
-    .replace(/[.!?;:"“”()]/g, " ")
+    .replace(/(\d)\.(\d)/g, "$1\u0000$2") // keep decimals like 2.5
+    .replace(/[.!?;]/g, " , ") // sentence ends separate clauses
+    .replace(/\u0000/g, ".")
+    .replace(/[:"“”()]/g, " ")
     .replace(/,/g, " , ")
     .replace(/'/g, "")
     .replace(/\s+/g, " ")
@@ -116,6 +119,13 @@ const MULTIPLIERS: Record<string, number> = {
   sau: 100, hundred: 100, hazar: 1000, hazaar: 1000, hajar: 1000, hajaar: 1000, thousand: 1000,
   lakh: 100000, lac: 100000, lakhs: 100000,
 };
+// Accept spelling variants: "baarah"/"barah", "paanch"/"panch", "teen"/"tin", "hazaar"/"hazar"
+const canon = (w: string) => w.replace(/aa+/g, "a").replace(/ee+|ii+/g, "i").replace(/oo+|uu+/g, "u").replace(/([^aeiou])h\b/, "$1");
+for (const table of [SMALL, FRACTIONS, MODIFIERS, MULTIPLIERS] as Record<string, number>[]) {
+  for (const [k, v] of Object.entries(table)) { const c = canon(k); if (!(c in table)) table[c] = v; }
+}
+const lookup = <T,>(table: Record<string, T>, w: string): T | undefined => table[w] ?? table[canon(w)];
+
 /** Words after which "do" means "give", not 2 */
 const DO_VERBS = new Set(["de", "kar", "bhej", "likh", "dal", "daal", "bata", "dikha", "rakh", "bol", "chala", "bana"]);
 
@@ -124,9 +134,13 @@ const MEASURE_WORDS = new Set(["g", "gm", "gms", "gram", "grams", "kg", "ml", "l
 
 export type Token = { t: "word"; v: string } | { t: "num"; v: number; raw: string };
 
+/** Everyday words that would otherwise canonicalise into a number ("saath" = with ≠ "sat" = 7) */
+const NOT_NUMBERS = new Set(["saath", "sath", "so", "tera", "teri", "chhota", "chat", "sat"]);
+
 function isNumberWord(w: string, prev?: string) {
+  if (NOT_NUMBERS.has(w) && w !== "sat") return false;
   if (w === "do" && prev && DO_VERBS.has(prev)) return false;
-  return w in SMALL || w in FRACTIONS || w in MODIFIERS || w in MULTIPLIERS || /^\d+(\.\d+)?k?$/.test(w);
+  return lookup(SMALL, w) !== undefined || lookup(FRACTIONS, w) !== undefined || lookup(MODIFIERS, w) !== undefined || lookup(MULTIPLIERS, w) !== undefined || /^\d+(\.\d+)?k?$/.test(w);
 }
 
 /** Tokenise romanised text and fold number words ("sadhe teen hazar" → 3500). */
@@ -153,22 +167,23 @@ export function tokenize(roman: string): Token[] {
     let sawValue = false;
     while (j < words.length) {
       const x = words[j];
+      const xk = [SMALL, FRACTIONS, MODIFIERS, MULTIPLIERS].some((t) => x in t) ? x : canon(x);
       const p = j > 0 ? words[j - 1] : undefined;
       if (!isNumberWord(x, p)) break;
       if (x === "k" && !sawValue) break;
-      if (x in MODIFIERS) { mod = MODIFIERS[x]; }
+      if (xk in MODIFIERS) { mod = MODIFIERS[xk]; }
       else if (/^\d+(\.\d+)?k$/.test(x)) { total += parseFloat(x) * 1000; sawValue = true; }
       else if (/^\d+(\.\d+)?$/.test(x)) {
-        if (sawValue && current > 0 && !(words[j + 1] in MULTIPLIERS)) break; // two separate numbers
+        if (sawValue && current > 0 && lookup(MULTIPLIERS, words[j + 1] ?? "") === undefined) break; // two separate numbers
         current += parseFloat(x) + mod; mod = 0; sawValue = true;
       }
-      else if (x in FRACTIONS) { current += FRACTIONS[x]; sawValue = true; }
-      else if (x in SMALL) {
-        if (sawValue && current > 0 && current >= SMALL[x] && current < 10 && !(words[j + 1] in MULTIPLIERS)) break;
-        current += SMALL[x] + mod; mod = 0; sawValue = true;
+      else if (xk in FRACTIONS) { current += FRACTIONS[xk]; sawValue = true; }
+      else if (xk in SMALL) {
+        if (sawValue && current > 0 && current >= SMALL[xk] && current < 10 && lookup(MULTIPLIERS, words[j + 1] ?? "") === undefined) break;
+        current += SMALL[xk] + mod; mod = 0; sawValue = true;
       }
-      else if (x in MULTIPLIERS) {
-        const mult = MULTIPLIERS[x];
+      else if (xk in MULTIPLIERS) {
+        const mult = MULTIPLIERS[xk];
         const base = (current || (mod ? 1 + mod : 1));
         if (mod && !current) mod = 0;
         if (mult >= 1000) { total += base * mult; current = 0; } else { current = base * mult; }

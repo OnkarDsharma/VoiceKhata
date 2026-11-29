@@ -21,8 +21,21 @@ export interface RetailerRef {
 }
 
 export type Command =
-  | { kind: "order"; retailer: RetailerRef; items: ParsedItem[] }
-  | { kind: "payment"; retailer: RetailerRef; amount: number | null; mode: "cash" | "upi" | "cheque" }
+  | {
+      kind: "order"; retailer: RetailerRef; items: ParsedItem[];
+      /** "Maggi mat daalna" — explicitly not to be included */
+      excluded: { phrase: string; productId: string | null }[];
+      /** "pichhli baar wala maal" — copy this retailer's last order */
+      repeat?: boolean;
+      /** retailer came from context ("unko", or the previous sentence), not named */
+      retailerInferred?: boolean;
+    }
+  | {
+      kind: "payment"; retailer: RetailerRef; amount: number | null; mode: "cash" | "upi" | "cheque";
+      /** "purane udhaar mein laga dena" */
+      allocation?: "oldest";
+      retailerInferred?: boolean;
+    }
   | { kind: "dues"; retailer: RetailerRef | null }
   | { kind: "stock"; productId: string | null; phrase: string }
   | { kind: "briefing" }
@@ -45,7 +58,8 @@ const FILLERS = new Set([
   "ko", "ke", "liye", "ka", "ki", "ne", "order", "bhejo", "bhej", "bhejna", "bhejiye", "dena", "de", "dedo", "do", "dijiye",
   "chahiye", "likho", "likh", "lo", "daal", "dal", "karo", "kar", "please", "plz", "bhi", "wala", "wali", "wale", "vala", "vali",
   "hai", "hain", "the", "a", "an", "of", "for", "to", "send", "add", "aaj", "abhi", "jaldi", "mera", "humko", "unko", "inko",
-  "yahan", "pe", "par", "me", "mein", "se", "saath", "sath", "ek", "sir", "bhaiya", "haan", "ji",
+  "yahan", "pe", "par", "me", "mein", "se", "saath", "sath", "ek", "sir", "bhaiya", "haan", "ji", "bhai", "daalna", "dalna", "dalo", "daalo",
+  "bhejna", "dena", "dijiye", "dedena", "rakhna", "rakho", "arre", "are", "suno", "sun", "accha", "acha", "toh", "to", "bhi", "aap", "zara",
 ]);
 const PAYMENT_WORDS = new Set(["diye", "diya", "di", "jama", "paid", "pay", "payment", "received", "mile", "mila", "mili", "chukaye", "chukaya", "bhare", "bhara", "aaye", "aaya", "aya"]);
 const DUES_WORDS = new Set(["baki", "baaki", "bakaya", "udhar", "udhaar", "dues", "due", "outstanding", "pending", "balance", "hisab", "lena"]);
@@ -56,6 +70,11 @@ const MODE_WORDS: Record<string, "cash" | "upi" | "cheque"> = {
   google: "upi", cheque: "cheque", check: "cheque", chek: "cheque",
 };
 const RETAILER_MARKERS = new Set(["ko", "ne", "ka", "ki", "ke"]);
+const NEG_WORDS = new Set(["mat", "nahi", "nahin", "na", "mana", "bina", "chhod", "chhodo", "chod", "chodo", "hatao", "hata", "cancel", "nikalo", "nikal", "minus"]);
+/** Pronouns that point back at the shop already mentioned: "unke 1500 mile", "unko 5 maggi" */
+const PRONOUNS = new Set(["unke", "unka", "unki", "unko", "inke", "inka", "inki", "inko", "unhone", "inhone", "usne", "uske", "usko", "isko", "unse", "inse", "wahi", "vahi"]);
+const ALLOCATE_RE = /\b(laga|lagao|lagana|adjust|kaat|kato|jod|jodo|jama kar)\w*\b/;
+const REPEAT_RE = /\b(pichh?li|pichh?le|last)\s?(baar|bar|time|wala|wali|order|jaisa|jaise)|\bwahi (order|maal|saman|sab)\b|\bsame (order|as last)\b|\brepeat\b|\bdobara\b/;
 
 const words = (ts: Token[]) => ts.filter((t): t is { t: "word"; v: string } => t.t === "word").map((t) => t.v);
 const hasAny = (ts: Token[], set: Set<string>) => words(ts).some((w) => set.has(w));
@@ -124,15 +143,27 @@ function extractItems(tokens: Token[], m: Matcher): ParsedItem[] {
   const segs: Seg[] = [];
   let cur: Seg = { words: [], qtyFirst: false };
   const push = () => { if (cur.words.length || cur.qty !== undefined) segs.push(cur); cur = { words: [], qtyFirst: false }; };
-  for (const t of tokens) {
+  let correcting = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
     if (t.t === "num") {
+      // "10 peti, nahi nahi 12 peti" / "das nahi baarah": the new number replaces the old one
+      if (correcting && cur.qty !== undefined) { cur.qty = t.v; correcting = false; continue; }
+      correcting = false;
       if (cur.qty !== undefined) push();
       cur.qty = t.v;
       if (!cur.words.length) cur.qtyFirst = true;
       continue;
     }
     const w = t.v;
-    if (UNITS.has(w)) { if (cur.unit && cur.words.length) push(); cur.unit = w; continue; }
+    if (NEG_WORDS.has(w) && tokens.slice(i + 1).some((x) => x.t === "num")) { correcting = true; continue; }
+    if (UNITS.has(w)) {
+      // "3 carton pila packet": a unit word that belongs to a learned product name
+      if (cur.words.length && m.matchProduct(`${cur.words.join(" ")} ${w}`).source === "learned") { cur.words.push(w); continue; }
+      if (cur.unit && cur.words.length) push();
+      cur.unit = w;
+      continue;
+    }
     if (FILLERS.has(w)) continue;
     if (cur.qty !== undefined && cur.words.length && !cur.qtyFirst) push();
     cur.words.push(w);
@@ -146,9 +177,15 @@ function extractItems(tokens: Token[], m: Matcher): ParsedItem[] {
       if (prev && prev.qtyGuessed && s.qty) { prev.qty = s.qty; prev.qtyGuessed = false; }
       continue;
     }
-    const phrase = s.words.join(" ");
-    const match = m.matchProduct(phrase);
-    items.push({ phrase, productId: match.id, qty: s.qty && s.qty > 0 ? s.qty : 1, qtyGuessed: !s.qty, unitWord: s.unit, match });
+    let phrase = s.words.join(" ");
+    let match = m.matchProduct(phrase);
+    let unitWord = s.unit;
+    // learned vocabulary may include a unit word: "pila packet" = Maggi
+    if (s.unit && match.source !== "learned") {
+      const withUnit = m.matchProduct(`${phrase} ${s.unit}`);
+      if (withUnit.source === "learned") { match = withUnit; phrase = `${phrase} ${s.unit}`; unitWord = undefined; }
+    }
+    items.push({ phrase, productId: match.id, qty: s.qty && s.qty > 0 ? s.qty : 1, qtyGuessed: !s.qty, unitWord, match });
   }
   return items;
 }
@@ -194,48 +231,86 @@ export function parse(text: string, m: Matcher): ParseResult {
 
   const commands: Command[] = [];
   let lastOrder: Extract<Command, { kind: "order" }> | null = null;
+  let lastRetailer: RetailerRef | null = null; // for "unke", "unko"
+  const NONE: RetailerRef = { phrase: "", retailerId: null, match: { id: null, confidence: 0, source: "none", alternatives: [] } };
+  const pronoun = (c: Token[]) => words(c).some((w) => PRONOUNS.has(w));
 
   for (const clause of splitClauses(tokens)) {
     const nums = clause.filter((t) => t.t === "num") as { t: "num"; v: number }[];
+    const text = words(clause).join(" ");
+    const prev = commands[commands.length - 1];
 
-    // --- payment: "Verma ne 2000 diye", "Gupta se 5 hazar mile UPI"
-    if (hasAny(clause, PAYMENT_WORDS) && !hasAny(clause, DUES_WORDS)) {
+    // --- "purane udhaar mein laga dena": an instruction for the payment just mentioned
+    if (prev?.kind === "payment" && !nums.length && ALLOCATE_RE.test(text)) {
+      prev.allocation = "oldest";
+      continue;
+    }
+    // --- payment: "Verma ne 2000 diye", "unke 1500 cash bhi mile hain"
+    if (hasAny(clause, PAYMENT_WORDS) && !hasAny(clause, DUES_WORDS) && !(hasAny(clause, NEG_WORDS) && !nums.length)) {
       const { ref } = findRetailer(clause, m, false);
       const mode = words(clause).map((w) => MODE_WORDS[w]).find(Boolean) ?? "cash";
       const amount = nums.length ? Math.max(...nums.map((n) => n.v)) : null;
-      commands.push({ kind: "payment", retailer: ref ?? { phrase: "", retailerId: null, match: { id: null, confidence: 0, source: "none", alternatives: [] } }, amount, mode });
-      lastOrder = null;
+      const inferred: boolean = !ref?.retailerId && !!lastRetailer?.retailerId && (pronoun(clause) || commands.length > 0);
+      const retailer: RetailerRef = ref?.retailerId ? ref : inferred ? lastRetailer! : ref ?? NONE;
+      commands.push({ kind: "payment", retailer, amount, mode, ...(inferred ? { retailerInferred: true } : {}), ...(ALLOCATE_RE.test(text) ? { allocation: "oldest" as const } : {}) });
+      if (retailer.retailerId) lastRetailer = retailer;
       continue;
     }
     // --- dues: "Sharma ka kitna baaki hai?", "udhaar kitna hai"
     if (hasAny(clause, DUES_WORDS)) {
       const { ref } = findRetailer(clause, m, true);
-      commands.push({ kind: "dues", retailer: ref?.retailerId ? ref : null });
+      const r = ref?.retailerId ? ref : pronoun(clause) && lastRetailer?.retailerId ? lastRetailer : null;
+      commands.push({ kind: "dues", retailer: r });
       lastOrder = null;
       continue;
     }
     // --- stock: "Maggi kitna bacha hai", "stock kam kya hai"
-    if (hasAny(clause, STOCK_WORDS) || (words(clause).includes("kitna") && !nums.length)) {
+    if (!REPEAT_RE.test(text) && (hasAny(clause, STOCK_WORDS) || (words(clause).includes("kitna") && !nums.length))) {
       const p = findProduct(clause, m);
       commands.push({ kind: "stock", ...p });
       lastOrder = null;
       continue;
     }
+    // --- exclusion: "Maggi mat daalna", "bina Maggi", "Maggi cancel"
+    if (hasAny(clause, NEG_WORDS) && !nums.length) {
+      const ws = words(clause).filter((w) => !NEG_WORDS.has(w) && !FILLERS.has(w) && !UNITS.has(w) && !PRONOUNS.has(w));
+      if (ws.length) {
+        const phrase = ws.join(" ");
+        const match = m.matchProduct(phrase);
+        const productId = match.confidence >= 0.5 ? match.id : null;
+        const target = lastOrder ?? ([...commands].reverse().find((c) => c.kind === "order") as Extract<Command, { kind: "order" }> | undefined) ?? null;
+        if (target) {
+          target.excluded.push({ phrase, productId });
+          if (productId) target.items = target.items.filter((i) => i.productId !== productId);
+        } else {
+          lastOrder = { kind: "order", retailer: lastRetailer ?? NONE, items: [], excluded: [{ phrase, productId }] };
+          commands.push(lastOrder);
+        }
+      }
+      continue;
+    }
     // --- order (default)
     const { ref, rest, hadMarker } = findRetailer(clause, m, lastOrder !== null);
-    const items = extractItems(rest, m);
+    const repeat = REPEAT_RE.test(text);
+    let items = repeat ? [] : extractItems(rest.filter((t) => !(t.t === "word" && PRONOUNS.has(t.v))), m);
+    // chatter like "arre bhai suno": no shop, no quantity, only weak guesses → not an order
+    if (!ref && !repeat && items.every((i) => i.qtyGuessed && !i.unitWord && i.match.source !== "learned" && i.match.confidence < 0.75)) items = [];
+    if (!ref && !repeat && !items.length) continue;
     if (ref && (hadMarker || !lastOrder || ref.retailerId !== lastOrder.retailer.retailerId)) {
-      lastOrder = { kind: "order", retailer: ref, items };
+      lastOrder = { kind: "order", retailer: ref, items, excluded: [], ...(repeat ? { repeat: true } : {}) };
       commands.push(lastOrder);
+      if (ref.retailerId) lastRetailer = ref;
     } else if (lastOrder) {
       lastOrder.items.push(...items);
-    } else if (items.length) {
-      lastOrder = { kind: "order", retailer: { phrase: "", retailerId: null, match: { id: null, confidence: 0, source: "none", alternatives: [] } }, items };
+      if (repeat) lastOrder.repeat = true;
+    } else if (items.length || repeat) {
+      const inferred = !!lastRetailer?.retailerId;
+      lastOrder = { kind: "order", retailer: lastRetailer ?? NONE, items, excluded: [], ...(repeat ? { repeat: true } : {}), ...(inferred ? { retailerInferred: true } : {}) };
       commands.push(lastOrder);
     }
   }
 
-  const cleaned = commands.filter((c) => c.kind !== "order" || c.items.length > 0 || c.retailer.retailerId);
+  const cleaned = commands.filter((c) => c.kind !== "order" || c.items.length > 0 || c.retailer.retailerId || c.repeat || c.excluded.length);
   if (!cleaned.length) return { roman, commands: [{ kind: "unknown", text }] };
   return { roman, commands: cleaned };
 }

@@ -1,4 +1,4 @@
-import { daysSince, inr, lowStock, orderTotals, retailerLedger } from "./domain";
+import { daysSince, inr, lowStock, orderTotals, retailerLedger, type StockLevel } from "./domain";
 import type { Opening, Order, OrderItem, Payment, Product, Retailer } from "./types";
 
 const n = (x: number) => Math.round(x).toLocaleString("en-IN");
@@ -36,14 +36,17 @@ export function duesReply(r: Retailer | null, ctx: Ctx, lang: "hi" | "en") {
     : `Total dues ${inr(total)} across ${ls.length} shops. Highest: ${top.map((a) => `${a.x.name} ${inr(a.l.balance)}`).join(", ")}.`;
 }
 
-export function stockReply(p: Product | null, products: Product[], lang: "hi" | "en") {
+export function stockReply(p: Product | null, products: Product[], lang: "hi" | "en", levels?: Record<string, StockLevel>) {
   if (p) {
-    const low = p.stock <= p.reorder;
+    const lv = levels?.[p.id];
+    const avail = lv?.available ?? p.stock;
+    const low = avail <= p.reorder;
+    const extra = lv && lv.reserved ? (lang === "hi" ? ` (${q(lv.onHand)} गोदाम में, ${q(lv.reserved)} बिलों में बुक)` : ` (${q(lv.onHand)} in godown, ${q(lv.reserved)} booked on bills)`) : "";
     return lang === "hi"
-      ? `${p.nameHi} का स्टॉक ${q(p.stock)} ${UNIT_HI[p.unit] ?? p.unit} है।${low ? " स्टॉक कम है, मंगवा लीजिए।" : ""}`
-      : `${p.name}: ${q(p.stock)} ${p.unit} in stock.${low ? " Running low — reorder soon." : ""}`;
+      ? `${p.nameHi} के ${q(avail)} ${UNIT_HI[p.unit] ?? p.unit} बिक्री के लिए उपलब्ध हैं${extra}।${low ? " स्टॉक कम है, मंगवा लीजिए।" : ""}`
+      : `${p.name}: ${q(avail)} ${p.unit} available${extra}.${low ? " Running low — reorder soon." : ""}`;
   }
-  const low = lowStock(products);
+  const low = lowStock(products, levels);
   if (!low.length) return lang === "hi" ? "सब सामान का स्टॉक ठीक है।" : "All stock levels are fine.";
   return lang === "hi"
     ? `${low.length} आइटम का स्टॉक कम है: ${low.slice(0, 4).map((x) => x.nameHi).join(", ")}।`
