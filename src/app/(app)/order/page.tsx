@@ -20,7 +20,7 @@ type Src = "learned" | "fuzzy" | "none" | "manual";
 interface DItem { key: string; phrase: string; productId: string | null; qty: number; source: Src; confidence: number; alternatives: string[]; justLearned?: boolean }
 interface DOrder { key: string; kind: "order"; retailerId: string | null; retailerPhrase: string; retailerSource: Src; retailerAlts: string[]; items: DItem[]; status: "pending" | "saved" | "cancelled"; orderId?: string }
 interface DPayment { key: string; kind: "payment"; retailerId: string | null; retailerPhrase: string; amount: number | null; mode: "cash" | "upi" | "cheque"; status: "pending" | "saved" | "cancelled" }
-interface DAnswer { key: string; kind: "answer"; icon: string; title: string; text: string; href?: string; confused?: boolean }
+interface DAnswer { key: string; kind: "answer"; icon: string; title: string; text: string; speech?: string; href?: string; confused?: boolean }
 interface DVisit { key: string; kind: "visit"; retailerId: string | null; retailerPhrase: string; outcome: "no_order" | "follow_up" | "closed"; followUpDays: number | null; note: string; status: "pending" | "saved" | "cancelled" }
 interface DDelivery { key: string; kind: "delivery"; retailerId: string | null; retailerPhrase: string; orderId: string | null; cash: number | null; mode: "cash" | "upi" | "cheque"; failed: boolean; status: "pending" | "saved" | "cancelled" }
 type Draft = DOrder | DPayment | DAnswer | DVisit | DDelivery;
@@ -52,6 +52,7 @@ export default function OrderPage() {
   const { productById, retailerById } = useMaps();
   const sr = useSpeechRecognition();
   const cloud = useClipRecorder();
+  const sl = s.replyLang; // language Khatu speaks in (independent of the screen language)
   const user = useCurrentUser();
   const startedAt = useRef<number | null>(null);
   const logId = useRef<string | null>(null);
@@ -84,11 +85,11 @@ export default function OrderPage() {
           return { key: k(), kind: "payment", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, amount: c.amount, mode: c.mode };
         case "dues": {
           const r = c.retailer?.retailerId ? st.retailers.find((x) => x.id === c.retailer!.retailerId)! : null;
-          return { key: k(), kind: "answer", icon: "book", title: r ? (lang === "hi" ? r.nameHi : r.name) : t("totalDues"), text: duesReply(r, ctx, lang), href: "/dues" };
+          return { key: k(), kind: "answer", icon: "book", title: r ? (lang === "hi" ? r.nameHi : r.name) : t("totalDues"), text: duesReply(r, ctx, lang), speech: duesReply(r, ctx, sl), href: "/dues" };
         }
         case "stock": {
           const p = c.productId ? st.products.find((x) => x.id === c.productId)! : null;
-          return { key: k(), kind: "answer", icon: "box", title: p ? (lang === "hi" ? p.nameHi : p.name) : t("lowStock"), text: stockReply(p, st.products, lang), href: "/stock" };
+          return { key: k(), kind: "answer", icon: "box", title: p ? (lang === "hi" ? p.nameHi : p.name) : t("lowStock"), text: stockReply(p, st.products, lang), speech: stockReply(p, st.products, sl), href: "/stock" };
         }
         case "visit":
           return { key: k(), kind: "visit", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, outcome: c.outcome, followUpDays: c.followUpDays, note: c.note };
@@ -96,13 +97,13 @@ export default function OrderPage() {
           return { key: k(), kind: "delivery", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, orderId: pendingOrderFor(c.retailer.retailerId), cash: c.cash, mode: c.mode, failed: c.failed };
         case "briefing": {
           const b = briefing(st);
-          return { key: k(), kind: "answer", icon: "bulb", title: t("briefing"), text: lang === "hi" ? b.hi : b.en, href: "/" };
+          return { key: k(), kind: "answer", icon: "bulb", title: t("briefing"), text: lang === "hi" ? b.hi : b.en, speech: b[sl], href: "/" };
         }
         default:
-          return { key: k(), kind: "answer", icon: "x", title: t("didntGet"), text: `“${c.text}”`, confused: true };
+          return { key: k(), kind: "answer", icon: "x", title: t("didntGet"), text: `“${c.text}”`, speech: sl === "hi" ? "समझ नहीं आया, फिर से बोलिए।" : "Sorry, I didn't get that. Please say it again.", confused: true };
       }
     });
-  }, [lang, t]);
+  }, [lang, t, sl]);
 
   const readback = useCallback((ds: Draft[]) => {
     const st = useStore.getState();
@@ -110,30 +111,30 @@ export default function OrderPage() {
     const rm = Object.fromEntries(st.retailers.map((r) => [r.id, r]));
     const parts: string[] = [];
     for (const d of ds) {
-      if (d.kind === "answer") parts.push(d.text);
+      if (d.kind === "answer") parts.push(d.speech ?? d.text);
       if (d.kind === "order" && d.status === "pending") {
-        if (!d.retailerId) parts.push(t("unknownRetailer"));
+        if (!d.retailerId) parts.push(sl === "hi" ? "कौनसी दुकान?" : "Which shop?");
         const ok = d.items.filter((i) => i.productId).map((i) => ({ productId: i.productId!, qty: i.qty, price: pm[i.productId!].price, gst: pm[i.productId!].gst, p: pm[i.productId!] }));
-        if (ok.length) parts.push(orderReadback(d.retailerId ? rm[d.retailerId] : undefined, ok, lang));
-        if (d.items.some((i) => !i.productId)) parts.push(`${t("unknownProduct")} “${d.items.filter((i) => !i.productId).map((i) => i.phrase).join(", ")}”`);
+        if (ok.length) parts.push(orderReadback(d.retailerId ? rm[d.retailerId] : undefined, ok, sl));
+        if (d.items.some((i) => !i.productId)) parts.push(`${sl === "hi" ? "कौनसा सामान?" : "Which product?"} “${d.items.filter((i) => !i.productId).map((i) => i.phrase).join(", ")}”`);
       }
-      if (d.kind === "payment" && d.status === "pending" && d.amount) parts.push(paymentReadback(d.retailerId ? rm[d.retailerId] : undefined, d.amount, d.mode, lang));
+      if (d.kind === "payment" && d.status === "pending" && d.amount) parts.push(paymentReadback(d.retailerId ? rm[d.retailerId] : undefined, d.amount, d.mode, sl));
       if (d.kind === "visit" && d.status === "pending") {
         const r = d.retailerId ? rm[d.retailerId] : undefined;
-        parts.push(lang === "hi" ? `${r?.nameHi ?? "दुकान"} की विज़िट: ${outcomeLabel(d.outcome, "hi")}।` : `Visit to ${r?.name ?? "shop"}: ${outcomeLabel(d.outcome, "en")}.`);
+        parts.push(sl === "hi" ? `${r?.nameHi ?? "दुकान"} की विज़िट: ${outcomeLabel(d.outcome, "hi")}।` : `Visit to ${r?.name ?? "shop"}: ${outcomeLabel(d.outcome, "en")}.`);
       }
       if (d.kind === "delivery" && d.status === "pending") {
         const r = d.retailerId ? rm[d.retailerId] : undefined;
-        parts.push(lang === "hi"
+        parts.push(sl === "hi"
           ? `${r?.nameHi ?? "दुकान"} की डिलीवरी ${d.failed ? "नहीं हुई" : "हो गई"}${d.cash ? `, ${d.cash} रुपये मिले` : ""}।`
           : `${r?.name ?? "Shop"} delivery ${d.failed ? "failed" : "done"}${d.cash ? `, collected ${inr(d.cash)}` : ""}.`);
       }
     }
     const needsConfirm = ds.some((d) => d.kind !== "answer" && d.status === "pending");
-    if (needsConfirm && lang === "hi") parts.push("पक्का करूँ?");
-    if (needsConfirm && lang === "en") parts.push("Shall I confirm?");
+    if (needsConfirm && sl === "hi") parts.push("पक्का करूँ?");
+    if (needsConfirm && sl === "en") parts.push("Shall I confirm?");
     return { speech: parts.join(" "), needsConfirm };
-  }, [lang, t]);
+  }, [sl]);
 
   const listenForConfirm = useCallback(() => {
     if (!sr.supported) return;
@@ -145,9 +146,9 @@ export default function OrderPage() {
     const { speech, needsConfirm } = readback(ds);
     if (!useStore.getState().autoSpeak) { setPhase("idle"); return; }
     setPhase("speaking");
-    await speak(speech, lang);
+    await speak(speech, sl);
     if (needsConfirm) listenForConfirm(); else setPhase("idle");
-  }, [readback, lang, listenForConfirm]);
+  }, [readback, sl, listenForConfirm]);
 
   // ---------- confirm / cancel ----------
   const pendingCount = drafts.filter((d) => d.kind !== "answer" && d.status === "pending").length;
@@ -185,7 +186,7 @@ export default function OrderPage() {
     setDrafts(next);
     if (blocked) {
       toast(lang === "hi" ? "कुछ चीज़ें अधूरी हैं — लाल वाली ठीक कीजिए" : "Some details are missing — fix the red ones", "warn");
-      speak(lang === "hi" ? "कुछ चीज़ें अधूरी हैं।" : "Some details are missing.", lang);
+      speak(sl === "hi" ? "कुछ चीज़ें अधूरी हैं।" : "Some details are missing.", sl);
       return;
     }
     const saved = next.filter((d) => d.kind !== "answer" && d.status === "saved").length;
@@ -197,19 +198,19 @@ export default function OrderPage() {
       const st2 = useStore.getState();
       const pay = next.find((d): d is DPayment => d.kind === "payment" && d.status === "saved");
       const madeBill = next.some((d) => d.kind === "order" && d.status === "saved");
-      let msg = madeBill ? (lang === "hi" ? "हो गया। बिल बन गया।" : "Done. Invoice created.") : lang === "hi" ? "हो गया।" : "Done.";
+      let msg = madeBill ? (sl === "hi" ? "हो गया। बिल बन गया।" : "Done. Invoice created.") : sl === "hi" ? "हो गया।" : "Done.";
       if (pay?.retailerId) {
         const bal = retailerLedger(pay.retailerId, st2.orders, st2.payments, st2.openings).balance;
-        msg += lang === "hi" ? ` अब ${st2.retailers.find((r) => r.id === pay.retailerId)?.nameHi} का ${Math.round(bal)} रुपये बाकी है।` : ` Balance now ${inr(bal)}.`;
+        msg += sl === "hi" ? ` अब ${st2.retailers.find((r) => r.id === pay.retailerId)?.nameHi} का ${Math.round(bal)} रुपये बाकी है।` : ` Balance now ${inr(bal)}.`;
       }
-      if (st2.autoSpeak) speak(msg, lang);
+      if (st2.autoSpeak) speak(msg, sl);
     }
-  }, [drafts, lang, t, transcript]);
+  }, [drafts, lang, t, transcript, sl]);
 
   const cancelAll = useCallback(() => {
     setDrafts((ds) => ds.map((d) => (d.kind !== "answer" && d.status === "pending" ? { ...d, status: "cancelled" } : d)));
-    speak(lang === "hi" ? "ठीक है, रद्द कर दिया।" : "Okay, cancelled.", lang);
-  }, [lang]);
+    speak(sl === "hi" ? "ठीक है, रद्द कर दिया।" : "Okay, cancelled.", sl);
+  }, [sl]);
 
   // ---------- main entry: any text from mic, chips or keyboard ----------
   const handleText = useCallback((raw: string) => {
@@ -422,7 +423,7 @@ export default function OrderPage() {
                   <p className="font-bold">{d.title}</p>
                   <p className="text-ink-2">{d.text}</p>
                   <div className="mt-2 flex gap-3 text-sm font-semibold">
-                    <button onClick={() => speak(d.text, lang)} className="inline-flex items-center gap-1 text-indigo"><Icon name="speaker" className="h-4 w-4" />{t("readAloud")}</button>
+                    <button onClick={() => speak(d.speech ?? d.text, s.replyLang)} className="inline-flex items-center gap-1 text-indigo"><Icon name="speaker" className="h-4 w-4" />{t("readAloud")}</button>
                     {d.href && <Link href={d.href} className="inline-flex items-center gap-1 text-ink-2">{lang === "hi" ? "खोलिए" : "Open"}<Icon name="arrow" className="h-4 w-4" /></Link>}
                   </div>
                 </div>

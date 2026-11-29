@@ -37,7 +37,7 @@ export default function Dashboard() {
   const play = async () => {
     if (playing) { stopSpeaking(); setPlaying(false); return; }
     setShown(true); setPlaying(true);
-    await speak(lang === "hi" ? data.brief.hi : data.brief.en, lang);
+    await speak(data.brief[s.replyLang], s.replyLang);
     setPlaying(false);
   };
   const hour = new Date(now).getHours();
@@ -56,7 +56,7 @@ export default function Dashboard() {
             <span className="block text-xl font-extrabold leading-tight">{t("briefing")}</span>
             <span className="block text-sm opacity-70">
               {playing && voice.state === "loading"
-                ? (lang === "hi" ? `आवाज़ तैयार हो रही है${voice.progress != null ? ` ${Math.round(voice.progress)}%` : "…"} (पहली बार)` : `Preparing voice${voice.progress != null ? ` ${Math.round(voice.progress)}%` : "…"} (first time only)`)
+                ? (lang === "hi" ? `आवाज़ तैयार हो रही है${voice.progress != null && voice.progress < 99 ? ` ${Math.round(voice.progress)}%` : "…"} (पहली बार)` : `Preparing voice${voice.progress != null && voice.progress < 99 ? ` ${Math.round(voice.progress)}%` : "…"} (first time only)`)
                 : t("briefingSub")}
             </span>
           </span>

@@ -29,7 +29,7 @@ export default function DuesPage() {
         <p className="text-sm font-semibold text-ink-3">{t("totalDues")}</p>
         <p className="text-4xl font-extrabold text-khata num">{inr(total)}</p>
         <div className="mt-3 flex gap-2">
-          <button onClick={() => speak(duesReply(null, ctx, lang), lang)} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-sm font-semibold text-white">
+          <button onClick={() => speak(duesReply(null, ctx, s.replyLang), s.replyLang)} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-sm font-semibold text-white">
             <Icon name="speaker" className="h-4 w-4" />{t("readAloud")}
           </button>
           <Link href="/order" className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-sm font-semibold">

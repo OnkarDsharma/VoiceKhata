@@ -118,6 +118,7 @@ async function osVoice(lang: "hi" | "en") {
     ?? vs.find((x) => x.lang.toLowerCase().startsWith(lang)) ?? null;
 }
 
+const LOCAL_RATE = { hi: 1.15, en: 1.2 } as const;
 let speakToken = 0;
 let audioCtx: AudioContext | null = null;
 let currentSource: AudioBufferSourceNode | null = null;
@@ -128,11 +129,12 @@ function ctx() {
   return audioCtx;
 }
 
-function playBuffer(buf: AudioBuffer, token: number) {
+function playBuffer(buf: AudioBuffer, token: number, rate = 1) {
   return new Promise<void>((resolve) => {
     if (token !== speakToken) return resolve();
     const src = ctx().createBufferSource();
     src.buffer = buf;
+    src.playbackRate.value = rate;
     src.connect(ctx().destination);
     src.onended = () => { if (currentSource === src) currentSource = null; resolve(); };
     currentSource = src;
@@ -189,7 +191,7 @@ async function speakLocal(text: string, lang: "hi" | "en", token: number) {
     const buf = ctx().createBuffer(1, audio.length, rate);
     buf.copyToChannel(new Float32Array(audio), 0);
     setVoice({ state: "speaking", progress: null });
-    await playBuffer(buf, token);
+    await playBuffer(buf, token, LOCAL_RATE[lang]); // MMS voices are slow by default
   }
 }
 

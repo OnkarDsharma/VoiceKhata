@@ -12,6 +12,7 @@ import { speak } from "@/lib/voice";
 export default function StockPage() {
   const { t, lang } = useT();
   const products = useStore((s) => s.products);
+  const replyLang = useStore((s) => s.replyLang);
   const [onlyLow, setOnlyLow] = useState(false);
   const low = lowStock(products);
   const list = (onlyLow ? low : [...products].sort((a, b) => a.stock / a.reorder - b.stock / b.reorder));
@@ -28,7 +29,7 @@ export default function StockPage() {
           <Badge tone={low.length ? "bad" : "ok"}>{low.length} {t("lowStock")}</Badge>
         </div>
         <div className="mt-3 flex gap-2">
-          <button onClick={() => speak(stockReply(null, products, lang), lang)} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-sm font-semibold text-white"><Icon name="speaker" className="h-4 w-4" />{t("readAloud")}</button>
+          <button onClick={() => speak(stockReply(null, products, replyLang), replyLang)} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-sm font-semibold text-white"><Icon name="speaker" className="h-4 w-4" />{t("readAloud")}</button>
           <Link href="/order" className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-sm font-semibold"><Icon name="mic" className="h-4 w-4" />“Maggi kitna bacha?”</Link>
         </div>
       </Card>

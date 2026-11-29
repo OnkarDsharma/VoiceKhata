@@ -111,6 +111,14 @@ function Settings() {
             <button disabled={!integ.stt} onClick={() => s.setSttEngine("cloud")} className={`rounded-full border px-3 py-1 disabled:opacity-40 ${s.sttEngine === "cloud" ? "border-ink bg-ink text-white" : "border-line"}`}>Sarvam AI {integ.stt ? "" : "(off)"}</button>
           </div>
         </div>
+        <div className="pt-1">
+          <p className="text-xs font-semibold text-ink-3">{L("Khatu किस भाषा में बोले", "Khatu speaks in")}</p>
+          <div className="mt-1 flex gap-2 text-sm font-semibold">
+            {(["hi", "en"] as const).map((l) => (
+              <button key={l} onClick={() => s.setReplyLang(l)} className={`rounded-full border px-3 py-1 ${s.replyLang === l ? "border-ink bg-ink text-white" : "border-line"}`}>{l === "hi" ? "हिंदी" : "English"}</button>
+            ))}
+          </div>
+        </div>
         <label className="flex items-center gap-2 pt-1 text-sm">
           <input type="checkbox" checked={s.autoSpeak} onChange={(e) => s.setAutoSpeak(e.target.checked)} />
           {L("जवाब बोलकर सुनाएँ और “हाँ” सुनें", "Speak replies and listen for “haan”")}

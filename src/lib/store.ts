@@ -21,6 +21,8 @@ interface State {
   voiceLang: "hi-IN" | "en-IN";
   sttEngine: "browser" | "cloud" | "local";
   autoSpeak: boolean;
+  /** Language Khatu speaks replies in — Hindi by default, even with an English screen */
+  replyLang: Lang;
   distributor: Distributor;
   products: Product[];
   retailers: Retailer[];
@@ -47,6 +49,7 @@ interface Actions {
   setVoiceLang(l: State["voiceLang"]): void;
   setSttEngine(e: State["sttEngine"]): void;
   setAutoSpeak(v: boolean): void;
+  setReplyLang(l: Lang): void;
   updateDistributor(d: Partial<Distributor>): void;
   // users
   addUser(name: string, role: Role, pin: string, phone?: string): User;
@@ -97,6 +100,7 @@ const initial = (): State => ({
   voiceLang: "hi-IN",
   sttEngine: "browser",
   autoSpeak: true,
+  replyLang: "hi",
   distributor: DEFAULT_DISTRIBUTOR,
   products: PRODUCTS.map((p) => ({ ...p })),
   retailers: RETAILERS.map(withState),
@@ -149,13 +153,14 @@ export const useStore = create<State & Actions>()(
         });
       },
       reset() {
-        const keep = { lang: get().lang, voiceLang: get().voiceLang };
+        const keep = { lang: get().lang, voiceLang: get().voiceLang, replyLang: get().replyLang };
         set({ ...initial(), ...keep });
       },
       setLang: (lang) => set({ lang }),
       setVoiceLang: (voiceLang) => set({ voiceLang }),
       setSttEngine: (sttEngine) => set({ sttEngine }),
       setAutoSpeak: (autoSpeak) => set({ autoSpeak }),
+      setReplyLang: (replyLang) => set({ replyLang }),
       updateDistributor: (d) => set({ distributor: { ...get().distributor, ...d } }),
 
       addUser(name, role, pin, phone) {

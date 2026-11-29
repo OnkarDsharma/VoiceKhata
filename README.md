@@ -19,7 +19,7 @@ Open http://localhost:3000. Speech recognition picks the best engine available:
 - **Brave, Firefox, Safari**: these block or lack Google's speech service, so VoiceKhata switches automatically to **on-device Whisper** (free, private, runs in WebAssembly). The first use downloads a ~80 MB model, which is cached after that.
 - **Sarvam AI** (optional key): best accuracy for code-mixed Hindi, in any browser.
 
-Spoken replies (read-back, briefing, "kitna baaki") use the system voice when there is one (Windows, macOS, Android). Chrome and Brave on **Linux** have no voices, so VoiceKhata speaks with an **on-device Hindi/English voice** (Meta MMS-TTS, ~30 MB, cached), or with Sarvam's natural voice when `SARVAM_API_KEY` is set.
+Spoken replies (read-back, briefing, "kitna baaki") use the system voice when there is one (Windows, macOS, Android). Chrome and Brave on **Linux** have no voices, so VoiceKhata speaks with an **on-device Hindi/English voice** (Meta MMS-TTS, ~30 MB, cached), or with Sarvam's natural voice when `SARVAM_API_KEY` is set. Khatu speaks **Hindi by default**, even when the screen is in English. Change it under More → Settings → *Khatu speaks in*.
 
 You can also type commands or tap the example phrases.
 
