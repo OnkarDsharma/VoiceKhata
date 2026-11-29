@@ -10,6 +10,7 @@ import { useT } from "@/lib/i18n";
 import { createMatcher } from "@/lib/nlu/match";
 import { parse, yesNo, type Command } from "@/lib/nlu/parse";
 import { romanize } from "@/lib/nlu/normalize";
+import { ask, SAMPLE_QUESTIONS, type Answer, type Slots } from "@/lib/ask";
 import { planItems, planPayment, planRetailer, repeatItems, termReasons, validateOrder, type Ctx, type Reason } from "@/lib/nlu/understand";
 import { duesReply, orderReadback, paymentReadback, stockReply } from "@/lib/replies";
 import { whatsappText, waLink } from "@/lib/share";
@@ -30,7 +31,9 @@ interface DPayment { key: string; kind: "payment"; retailerId: string | null; re
 interface DAnswer { key: string; kind: "answer"; icon: string; title: string; text: string; speech?: string; href?: string; confused?: boolean }
 interface DVisit { key: string; kind: "visit"; retailerId: string | null; retailerPhrase: string; outcome: "no_order" | "follow_up" | "closed"; followUpDays: number | null; note: string; status: "pending" | "saved" | "cancelled" }
 interface DDelivery { key: string; kind: "delivery"; retailerId: string | null; retailerPhrase: string; orderId: string | null; cash: number | null; mode: "cash" | "upi" | "cheque"; failed: boolean; status: "pending" | "saved" | "cancelled" }
-type Draft = DOrder | DPayment | DAnswer | DVisit | DDelivery;
+interface DInsight { key: string; kind: "insight"; answer: Answer }
+interface DSuggest { key: string; kind: "suggest"; text: string; suggestions: string[] }
+type Draft = DOrder | DPayment | DAnswer | DVisit | DDelivery | DInsight | DSuggest;
 
 /** Oldest undelivered bill for a shop — what the delivery person is most likely dropping off. */
 function pendingOrderFor(retailerId: string | null) {
@@ -76,6 +79,7 @@ export default function OrderPage() {
   const [phase, setPhase] = useState<"idle" | "speaking" | "confirm">("idle");
   const [picker, setPicker] = useState<null | { type: "product"; dkey: string; ikey?: string } | { type: "retailer"; dkey: string }>(null);
   const handleRef = useRef<(t: string) => void>(() => {});
+  const lastAsk = useRef<{ tool: Answer["tool"]; slots: Slots } | null>(null);
   const chooseProductRef = useRef<(dkey: string, ikey: string | undefined, id: string) => void>(() => {});
   const chooseRetailerRef = useRef<(dkey: string, id: string) => void>(() => {});
   const engineRef = useRef<"browser" | "cloud" | "local" | "typed">("typed");
@@ -140,6 +144,8 @@ export default function OrderPage() {
     const parts: string[] = [];
     for (const d of ds) {
       if (d.kind === "answer") parts.push(d.speech ?? d.text);
+      if (d.kind === "insight") parts.push(d.answer.say[sl]);
+      if (d.kind === "suggest") parts.push(sl === "hi" ? "ये मुझे समझ नहीं आया। आप ये पूछ सकते हैं।" : "I couldn't answer that. Here's what you can ask.");
       if (d.kind === "order" && d.status === "pending") {
         if (!d.retailerId) {
           const opts = (d.retailerAsk ?? []).slice(0, 3).map((id) => (sl === "hi" ? rm[id]?.nameHi : rm[id]?.name)).filter(Boolean);
@@ -168,7 +174,7 @@ export default function OrderPage() {
           : `${r?.name ?? "Shop"} delivery ${d.failed ? "failed" : "done"}${d.cash ? `, collected ${inr(d.cash)}` : ""}.`);
       }
     }
-    const needsConfirm = ds.some((d) => d.kind !== "answer" && d.status === "pending");
+    const needsConfirm = ds.some((d) => "status" in d && d.status === "pending");
     if (needsConfirm && sl === "hi") parts.push("पक्का करूँ?");
     if (needsConfirm && sl === "en") parts.push("Shall I confirm?");
     return { speech: parts.join(" "), needsConfirm };
@@ -189,7 +195,7 @@ export default function OrderPage() {
   }, [readback, sl, listenForConfirm]);
 
   // ---------- confirm / cancel ----------
-  const pendingCount = drafts.filter((d) => d.kind !== "answer" && d.status === "pending").length;
+  const pendingCount = drafts.filter((d) => "status" in d && d.status === "pending").length;
 
   const confirmAll = useCallback(() => {
     const st = useStore.getState();
@@ -227,7 +233,7 @@ export default function OrderPage() {
       speak(sl === "hi" ? "कुछ चीज़ें अधूरी हैं।" : "Some details are missing.", sl);
       return;
     }
-    const saved = next.filter((d) => d.kind !== "answer" && d.status === "saved").length;
+    const saved = next.filter((d) => "status" in d && d.status === "saved").length;
     if (saved) {
       toast(`✓ ${t("allDone")}`);
       startedAt.current = null;
@@ -246,7 +252,7 @@ export default function OrderPage() {
   }, [drafts, lang, t, transcript, sl]);
 
   const cancelAll = useCallback(() => {
-    setDrafts((ds) => ds.map((d) => (d.kind !== "answer" && d.status === "pending" ? { ...d, status: "cancelled" } : d)));
+    setDrafts((ds) => ds.map((d) => ("status" in d && d.status === "pending" ? { ...d, status: "cancelled" } : d)));
     speak(sl === "hi" ? "ठीक है, रद्द कर दिया।" : "Okay, cancelled.", sl);
   }, [sl]);
 
@@ -292,12 +298,32 @@ export default function OrderPage() {
     setTranscript(txt);
     startedAt.current ??= Date.now();
     const { commands } = parse(txt, matcher);
-    const ds = toDrafts(commands);
+    // Questions go to the on-device question engine; transactions stay with the parser.
+    const st0 = useStore.getState();
+    const q = ask(txt, { ...st0, now: Date.now() }, matcher, lang, lastAsk.current);
+    // something to *record* needs a shop or an amount; "kaunsi delivery baaki hai?" is a question
+    const transactional = commands.some((c) =>
+      (c.kind === "payment" && (c.amount || c.retailer.retailerId)) ||
+      ((c.kind === "visit" || c.kind === "delivery") && c.retailer.retailerId) ||
+      (c.kind === "order" && (c.repeat || c.items.some((i) => !i.qtyGuessed))));
+    const onlyUnknown = commands.every((c) => c.kind === "unknown");
+    // "aaj ka hisaab" stays the briefing; "kal ka business kaisa raha" is a sales question
+    const isBriefing = commands.some((c) => c.kind === "briefing") && !(q.kind === "answer" && ["sales", "collections", "topSelling", "team", "reorder", "alerts", "deliveries"].includes(q.answer.tool));
+    let ds: Draft[];
+    if (q.kind === "answer" && !transactional && !isBriefing && (q.question || q.score >= 3 || onlyUnknown || commands.every((c) => c.kind === "dues" || c.kind === "stock"))) {
+      lastAsk.current = { tool: q.answer.tool, slots: q.answer.slots };
+      ds = [{ key: k(), kind: "insight", answer: q.answer }];
+    } else if (onlyUnknown) {
+      ds = [{ key: k(), kind: "suggest", text: txt, suggestions: q.kind === "none" ? q.suggestions : SAMPLE_QUESTIONS.slice(0, 4) }];
+    } else {
+      lastAsk.current = null;
+      ds = toDrafts(commands);
+    }
     setDrafts(ds);
-    logId.current = useStore.getState().logVoice(txt, commands.map((c) => c.kind), engineRef.current);
+    logId.current = useStore.getState().logVoice(txt, ds.map((d) => (d.kind === "insight" ? `ask:${d.answer.tool}` : d.kind)), engineRef.current);
     engineRef.current = "typed";
     speakAndMaybeConfirm(ds);
-  }, [phase, pendingCount, matcher, toDrafts, speakAndMaybeConfirm, confirmAll, cancelAll, drafts, answerQuestion, listenForConfirm]);
+  }, [phase, pendingCount, matcher, toDrafts, speakAndMaybeConfirm, confirmAll, cancelAll, drafts, answerQuestion, listenForConfirm, lang]);
 
   useEffect(() => { handleRef.current = handleText; }, [handleText]);
   useEffect(() => {
@@ -383,7 +409,7 @@ export default function OrderPage() {
   const pickRetailer = (id: string) => { if (picker) chooseRetailer(picker.dkey, id); };
   const chooseRetailer = (dkey: string, id: string) => {
     const d = drafts.find((x) => x.key === dkey);
-    if (!d || d.kind === "answer") return;
+    if (!d || !("retailerPhrase" in d)) return;
     const learnIt = !!d.retailerPhrase && d.retailerId !== id;
     if (learnIt) {
       s.learn("retailer", d.retailerPhrase, id, transcript);
@@ -391,7 +417,7 @@ export default function OrderPage() {
       toast(<span>🧠 {lang === "hi" ? "सीख लिया" : "Learned"}: “{d.retailerPhrase}” → {retailerById[id].name}</span>, "learn");
     }
     update(dkey, (x) => {
-      if (x.kind === "answer") return x;
+      if (!("retailerPhrase" in x)) return x;
       if (x.kind === "order") {
         // re-plan items against this shop (rates, habits) now that we know who it is
         const st = useStore.getState();
@@ -478,6 +504,17 @@ export default function OrderPage() {
         <button className="grid w-12 place-items-center rounded-xl bg-ink text-white" aria-label="Send"><Icon name="send" /></button>
       </form>
 
+      {/* ---------- ask anything ---------- */}
+      <div className={drafts.length ? "hidden lg:block" : ""}>
+        <p className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-3">{lang === "hi" ? "कुछ भी पूछिए" : "Ask anything"}</p>
+        <div className="flex flex-wrap gap-2">
+          {SAMPLE_QUESTIONS.map((e) => (
+            <button key={e} onClick={() => handleText(e)} className="min-h-10 rounded-full bg-indigo/5 px-3 py-1.5 text-left text-sm text-indigo ring-1 ring-indigo/15 hover:ring-indigo/40">
+              {e}
+            </button>
+          ))}
+        </div>
+      </div>
       {/* ---------- examples ---------- */}
       {(
         <div className={drafts.length ? "hidden lg:block" : ""}>
@@ -502,7 +539,7 @@ export default function OrderPage() {
         </div>
       )}
       {/* ---------- what Khatu understood ---------- */}
-      {drafts.some((d) => d.kind !== "answer") && <Understood drafts={drafts} />}
+      {drafts.some((d) => "status" in d) && <Understood drafts={drafts} />}
       {/* ---------- results ---------- */}
       {drafts.map((d) => {
         if (d.kind === "answer")
@@ -521,6 +558,22 @@ export default function OrderPage() {
               </div>
             </Card>
           );
+        if (d.kind === "insight") return <InsightCard key={d.key} a={d.answer} onAsk={handleText} />;
+        if (d.kind === "suggest") return (
+          <Card key={d.key} className="rise">
+            <div className="flex items-start gap-3">
+              <Khatu state="confused" size={56} />
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold">{lang === "hi" ? "ये मैं नहीं बता पाया" : "I couldn't answer that"}</p>
+                <p className="text-sm text-ink-3">“{d.text}”</p>
+                <p className="mt-2 text-sm text-ink-2">{lang === "hi" ? "आप ये पूछ सकते हैं:" : "You can ask:"}</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {d.suggestions.map((x) => <button key={x} onClick={() => handleText(x)} className="min-h-10 rounded-full bg-paper px-3 text-left text-sm ring-1 ring-line hover:ring-marigold">{x}</button>)}
+                </div>
+              </div>
+            </div>
+          </Card>
+        );
         if (d.kind === "payment") return <PaymentCard key={d.key} d={d} update={update} onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })} onChooseRetailer={(id) => chooseRetailer(d.key, id)} />;
         if (d.kind === "visit" || d.kind === "delivery") return <FieldCard key={d.key} d={d} update={update} onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })} />;
         return (
@@ -563,7 +616,7 @@ export default function OrderPage() {
         open={picker?.type === "retailer"}
         onClose={() => setPicker(null)}
         onPick={pickRetailer}
-        heard={pickerDraft && pickerDraft.kind !== "answer" ? pickerDraft.retailerPhrase : undefined}
+        heard={pickerDraft && "retailerPhrase" in pickerDraft ? pickerDraft.retailerPhrase : undefined}
       />
     </div>
   );
@@ -894,5 +947,58 @@ function FieldCard({ d, update, onPickRetailer }: { d: DVisit | DDelivery; updat
         </div>
       </div>
     </Card>
+  );
+}
+
+/** An answer computed from the real books: spoken summary, table, how it was calculated, next questions. */
+function InsightCard({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
+  const { lang } = useT();
+  const s = useStore();
+  const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
+  return (
+    <section className="rise overflow-hidden rounded-2xl bg-card ring-1 ring-line">
+      <div className="flex items-start gap-3 px-4 pt-4">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-indigo/10 text-lg" aria-hidden>📊</span>
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-ink-3">{L("आपके असली हिसाब से", "From your live books")}</p>
+          <h3 className="text-lg font-bold leading-snug">{a.title[lang]}</h3>
+          <p className="mt-1 text-[15px] leading-relaxed text-ink-2">{a.say[lang]}</p>
+        </div>
+      </div>
+      {a.rows.length > 0 && (
+        <div className="mt-3 overflow-x-auto border-y border-line">
+          <table className="w-full min-w-max text-sm">
+            <thead className="bg-paper/70 text-left text-xs text-ink-3">
+              <tr>{a.columns.map((c, i) => <th key={i} className={`px-4 py-2 font-semibold ${i ? "text-right" : ""}`}>{c[lang]}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {a.rows.map((row, i) => (
+                <tr key={i}>{row.map((cell, j) => <td key={j} className={`px-4 py-2 ${j ? "text-right num" : "font-medium"}`}>{cell}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="space-y-3 px-4 py-3">
+        <p className="text-xs text-ink-3"><b>{L("कैसे निकाला:", "How this was calculated:")}</b> {a.how[lang]}</p>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => speak(a.say[s.replyLang], s.replyLang)} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-indigo ring-1 ring-indigo/20"><Icon name="speaker" className="h-4 w-4" />{L("सुनाइए", "Read aloud")}</button>
+          {a.action?.kind === "whatsapp" && (
+            <a href={waLink(a.action.text)} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#1fa855] px-3 text-sm font-semibold text-white"><Icon name="whatsapp" className="h-4 w-4" />{a.action.label[lang]}</a>
+          )}
+          {a.action?.kind === "link" && (
+            <Link href={a.action.href} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-ink-2 ring-1 ring-line">{a.action.label[lang]}<Icon name="arrow" className="h-4 w-4" /></Link>
+          )}
+        </div>
+        {a.follow.length > 0 && (
+          <div>
+            <p className="mb-1 text-xs font-semibold text-ink-3">{L("आगे पूछिए", "Ask next")}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {a.follow.map((f) => <button key={f} onClick={() => onAsk(f)} className="min-h-10 rounded-full bg-paper px-3 text-left text-sm ring-1 ring-line hover:ring-marigold">{f}</button>)}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

@@ -73,6 +73,28 @@ Speak several things at once and Khatu shows one review panel, **"Khatu ने �
 
 **When unsure, Khatu asks instead of guessing**, for products *and* shops. For an unknown "laal wala sabun" it offers *Lux · Vim · Lifebuoy · Kurkure*; for "Mahesh" it asks *Maheshwari Kirana or Jain Super Mart (owner Mahesh)?*. Answer by tapping a chip **or by voice** ("Lifebuoy", "doosra"), and the answer is learned. Tap any price to change it for this bill or save it as the shop's agreed rate. A payment can be linked to a specific bill (default: oldest first). Before anything is saved, **Khatu's checks** verify: all products matched, stock available (after what's already booked), credit exposure, unusually large order, and duplicate-within-30-minutes.
 
+### Ask Khatu anything (free, on-device, no API key)
+Questions in Hindi, Hinglish or English are answered **from your live books**, not from a script:
+
+> *"मेरे दुकान में किस किस चीज़ की कमी है जो मुझे जल्दी ले लेना चाहिए?"* → **Restock soon:** each item with stock available, sales per day (last 14 days), days left, and how much to order, plus a one-tap **purchase list to your supplier on WhatsApp**.
+
+A free on-device **question engine** (`src/lib/ask.ts`) routes the question to one of 15 tools and fills in the shop, product, team member and period it mentions ("aaj", "kal", "is hafte", "is mahine", "30 din"). Each tool computes its answer with the same functions the dashboard uses:
+
+| Ask | Tool |
+|---|---|
+| "Kis cheez ki kami hai?", "kya mangwana hai?" | restock (days of stock left = available ÷ daily sales) |
+| "Is hafte sabse zyada kya bika?" / "Kaunsa maal nahi bik raha?" | best sellers / slow movers |
+| "Aaj kitni bikri hui?", "kal ka business kaisa raha?" | sales with comparison |
+| "Kiska paisa sabse zyada atka hai?", "30 din se purana udhaar?" | dues |
+| "Aaj kitna paisa aaya?" | collections (verified vs unverified) |
+| "Gupta kya-kya leta hai?" → "aur Sharma ka?" | shop profile, with follow-ups |
+| "Kaun si dukan ne kaafi din se order nahi diya?" | shops gone quiet vs their usual rhythm |
+| "Sabse bade grahak?", "Kaunsi delivery baaki hai?", "Amit ne aaj kya kiya?", "Kuch gadbad?", "Maggi kitni bachi?", "Gupta ka aakhri bill" | top customers, deliveries, team, radar, stock, bills |
+
+Every answer is a card with a spoken reply, a table, a **"how this was calculated"** line and follow-up questions. Off-topic questions get suggestions, never a made-up answer. Transactions ("Gupta ko 2 box lux…") still go through the parser and review card. `npm run test:ask` checks 36 routing cases.
+
+**Live:** anything recorded in one tab or window updates every other open tab instantly (the owner's dashboard updates as the salesman speaks). Across phones, the same happens through cloud sync when Supabase is configured (its free tier is enough).
+
 ### 2. Shared Business Memory: "your business remembers"
 `/memory` holds what Khatu has learned about *this* distributor:
 - **Vocabulary** ("laal wala sabun" = Lifebuoy): who taught it, the sentence it came from, who approved it and when. Shown as it was spoken.

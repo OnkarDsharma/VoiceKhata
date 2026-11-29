@@ -22,7 +22,12 @@ export default function Dashboard() {
   const { retailerById } = useMaps();
   const [playing, setPlaying] = useState(false);
   const [shown, setShown] = useState(false);
-  const [now] = useState(Date.now);
+  const [now, setNow] = useState(Date.now);
+  // keep "today", ages and the radar current while the dashboard stays open
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
   const voice = useVoiceStatus();
 
   const d = useMemo(() => {

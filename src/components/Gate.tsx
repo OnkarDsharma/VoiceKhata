@@ -19,6 +19,7 @@ export function Gate({ children }: { children: ReactNode }) {
   const onboarded = useStore((s) => s.onboarded);
   const currentUserId = useStore((s) => s.currentUserId);
   useSyncDaemon();
+  useLiveTabs();
 
   useEffect(() => {
     if (!ready) return;
@@ -29,6 +30,22 @@ export function Gate({ children }: { children: ReactNode }) {
   if (!ready || !onboarded) return <Skeleton />;
   if (!currentUserId) return <PinLock />;
   return <>{children}</>;
+}
+
+/**
+ * Live across tabs/windows on this device: when any open VoiceKhata tab records
+ * something (an order, a delivery, a payment), every other tab reloads the books
+ * at once — the owner's dashboard updates while the salesman speaks.
+ * (Across phones, the same happens through cloud sync.)
+ */
+function useLiveTabs() {
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "voicekhata-v1" && e.newValue) useStore.persist.rehydrate();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 }
 
 export function PinLock() {

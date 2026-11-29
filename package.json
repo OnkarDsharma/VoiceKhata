@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:parser": "tsx scripts/test-parser.ts"
+    "test:parser": "tsx scripts/test-parser.ts",
+    "test:ask": "tsx scripts/test-ask.ts"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
