@@ -19,6 +19,7 @@ export const env = {
 export const configured = {
   sync: !!(env.supabaseUrl && env.supabaseKey),
   stt: !!env.sarvamKey,
+  tts: !!env.sarvamKey,
   whatsapp: !!(env.waToken && env.waPhoneId),
   payments: !!(env.rzpKeyId && env.rzpSecret),
 };

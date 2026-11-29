@@ -116,7 +116,8 @@ export function briefing(s: BriefingInput) {
   const owner = s.distributor.owner;
 
   const hi: string[] = [`नमस्ते ${owner} जी।`];
-  const en: string[] = [`Good morning ${owner}.`];
+  const hour = new Date(now).getHours();
+  const en: string[] = [`${hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"} ${owner}.`];
   hi.push(`कल ${y.count} ऑर्डर आए, ${n(y.total)} रुपये की बिक्री हुई।`);
   en.push(`Yesterday: ${y.count} orders, ₹${n(y.total)} in sales.`);
   if (t.count) { hi.push(`आज अभी तक ${t.count} ऑर्डर, ${n(t.total)} रुपये।`); en.push(`Today so far: ${t.count} orders, ₹${n(t.total)}.`); }

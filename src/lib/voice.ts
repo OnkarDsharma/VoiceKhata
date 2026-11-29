@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { create } from "zustand";
+import { spellNumbers } from "./numwords";
 
 /* Minimal typings for the Web Speech API (not in lib.dom for all TS versions) */
 interface SRAlternative { transcript: string; confidence: number }
@@ -86,40 +88,169 @@ export function useSpeechRecognition() {
   return { supported, listening, interim, error, start, stop, setInterim };
 }
 
-let voicesCache: SpeechSynthesisVoice[] = [];
-function voices() {
-  if (typeof window === "undefined" || !window.speechSynthesis) return [];
-  if (!voicesCache.length) voicesCache = window.speechSynthesis.getVoices();
-  return voicesCache;
-}
-if (typeof window !== "undefined" && window.speechSynthesis) {
-  window.speechSynthesis.onvoiceschanged = () => { voicesCache = window.speechSynthesis.getVoices(); };
+// ---------------------------------------------------------------------------
+// Text-to-speech with fallbacks:
+//   1. the OS voice via speechSynthesis (Windows / macOS / Android / ChromeOS)
+//   2. Sarvam AI cloud voice, if the server has a key
+//   3. on-device MMS-TTS (free) — needed on Linux, where Chrome/Brave have no voices
+// ---------------------------------------------------------------------------
+
+export const useVoiceStatus = create<{ state: "idle" | "loading" | "speaking"; progress: number | null; engine: string | null }>(() => ({
+  state: "idle", progress: null, engine: null,
+}));
+const setVoice = (p: Partial<ReturnType<typeof useVoiceStatus.getState>>) => useVoiceStatus.setState(p);
+
+function waitForVoices(): Promise<SpeechSynthesisVoice[]> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined" || !window.speechSynthesis) return resolve([]);
+    const now = window.speechSynthesis.getVoices();
+    if (now.length) return resolve(now);
+    const done = () => resolve(window.speechSynthesis.getVoices());
+    window.speechSynthesis.addEventListener("voiceschanged", done, { once: true });
+    setTimeout(done, 900);
+  });
 }
 
-/** Speak text; resolves when done (or immediately if TTS is unavailable). */
-export function speak(text: string, lang: "hi" | "en"): Promise<void> {
-  return new Promise((resolve) => {
-    if (typeof window === "undefined" || !window.speechSynthesis || !text) return resolve();
+async function osVoice(lang: "hi" | "en") {
+  const vs = await waitForVoices();
+  const want = lang === "hi" ? "hi-IN" : "en-IN";
+  return vs.find((x) => x.lang === want && /google/i.test(x.name)) ?? vs.find((x) => x.lang.replace("_", "-") === want)
+    ?? vs.find((x) => x.lang.toLowerCase().startsWith(lang)) ?? null;
+}
+
+let speakToken = 0;
+let audioCtx: AudioContext | null = null;
+let currentSource: AudioBufferSourceNode | null = null;
+
+function ctx() {
+  audioCtx ??= new AudioContext();
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  return audioCtx;
+}
+
+function playBuffer(buf: AudioBuffer, token: number) {
+  return new Promise<void>((resolve) => {
+    if (token !== speakToken) return resolve();
+    const src = ctx().createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx().destination);
+    src.onended = () => { if (currentSource === src) currentSource = null; resolve(); };
+    currentSource = src;
+    src.start();
+  });
+}
+
+// ---- on-device MMS worker ----
+let ttsWorker: Worker | null = null;
+let ttsSeq = 0;
+const ttsPending = new Map<number, { resolve: (v: { audio: Float32Array; rate: number }) => void; reject: (e: Error) => void }>();
+function getTtsWorker() {
+  if (ttsWorker) return ttsWorker;
+  ttsWorker = new Worker(new URL("./tts.worker.ts", import.meta.url), { type: "module" });
+  const files = new Map<string, number>();
+  ttsWorker.onmessage = (e: MessageEvent<{ type: string; id?: number; audio?: Float32Array; rate?: number; error?: string; file?: string; progress?: number }>) => {
+    const m = e.data;
+    if (m.type === "progress") {
+      files.set(m.file ?? "", m.progress ?? 0);
+      const avg = [...files.values()].reduce((a, b) => a + b, 0) / files.size;
+      if (avg < 100) setVoice({ state: "loading", progress: avg });
+      return;
+    }
+    const p = m.id != null ? ttsPending.get(m.id) : undefined;
+    if (!p) return;
+    ttsPending.delete(m.id!);
+    if (m.type === "error") p.reject(new Error(m.error));
+    else p.resolve({ audio: m.audio!, rate: m.rate! });
+  };
+  return ttsWorker;
+}
+function synthLocal(text: string, lang: "hi" | "en") {
+  const id = ++ttsSeq;
+  return new Promise<{ audio: Float32Array; rate: number }>((resolve, reject) => {
+    ttsPending.set(id, { resolve, reject });
+    getTtsWorker().postMessage({ id, text, lang });
+  });
+}
+
+/** Split into sentence-sized chunks so the first one plays while the rest are synthesised. */
+function chunks(text: string) {
+  return text.split(/(?<=[।.!?])\s+|—/).map((x) => x.trim()).filter(Boolean)
+    .flatMap((x) => (x.length > 220 ? x.split(/,\s*/) : [x]));
+}
+
+async function speakLocal(text: string, lang: "hi" | "en", token: number) {
+  const parts = chunks(spellNumbers(text, lang)).map((x) => (lang === "en" ? x.toLowerCase() : x));
+  setVoice({ state: "loading", engine: "on-device" });
+  let next = parts.length ? synthLocal(parts[0], lang) : null;
+  for (let i = 0; i < parts.length && next; i++) {
+    const { audio, rate } = await next;
+    if (token !== speakToken) return;
+    next = i + 1 < parts.length ? synthLocal(parts[i + 1], lang) : null; // synthesise ahead
+    const buf = ctx().createBuffer(1, audio.length, rate);
+    buf.copyToChannel(new Float32Array(audio), 0);
+    setVoice({ state: "speaking", progress: null });
+    await playBuffer(buf, token);
+  }
+}
+
+async function speakCloud(text: string, lang: "hi" | "en", token: number) {
+  setVoice({ state: "loading", engine: "sarvam", progress: null });
+  const res = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang }) });
+  if (!res.ok) throw new Error(`tts ${res.status}`);
+  const buf = await ctx().decodeAudioData(await res.arrayBuffer());
+  if (token !== speakToken) return;
+  setVoice({ state: "speaking" });
+  await playBuffer(buf, token);
+}
+
+function speakOs(text: string, lang: "hi" | "en", voice: SpeechSynthesisVoice) {
+  return new Promise<void>((resolve) => {
     const synth = window.speechSynthesis;
-    synth.cancel();
     const u = new SpeechSynthesisUtterance(text);
-    const want = lang === "hi" ? "hi-IN" : "en-IN";
-    u.lang = want;
-    const vs = voices();
-    const v = vs.find((x) => x.lang === want && /google/i.test(x.name)) ?? vs.find((x) => x.lang === want) ?? vs.find((x) => x.lang.startsWith(lang));
-    if (v) u.voice = v;
+    u.lang = voice.lang;
+    u.voice = voice;
     u.rate = lang === "hi" ? 1.0 : 1.02;
     let done = false;
     const finish = () => { if (!done) { done = true; resolve(); } };
     u.onend = finish;
     u.onerror = finish;
-    // safety net: some browsers never fire onend
-    setTimeout(finish, Math.min(30000, 1500 + text.length * 90));
+    setTimeout(finish, Math.min(30000, 1500 + text.length * 90)); // some browsers never fire onend
+    setVoice({ state: "speaking", engine: "os" });
     synth.speak(u);
   });
 }
 
-export const stopSpeaking = () => { if (typeof window !== "undefined") window.speechSynthesis?.cancel(); };
+let cloudVoice: Promise<boolean> | null = null;
+const hasCloudVoice = () => (cloudVoice ??= fetch("/api/status").then((r) => r.json()).then((j) => !!j.tts).catch(() => false));
+
+/** Speak text; resolves when done (never throws). */
+export async function speak(text: string, lang: "hi" | "en"): Promise<void> {
+  if (typeof window === "undefined" || !text) return;
+  stopSpeaking();
+  const token = ++speakToken;
+  ctx(); // unlock audio inside the user's tap
+  try {
+    const voice = await osVoice(lang);
+    if (token !== speakToken) return;
+    if (voice) await speakOs(text, lang, voice);
+    else if (await hasCloudVoice()) {
+      try { await speakCloud(text, lang, token); } catch { await speakLocal(text, lang, token); }
+    } else await speakLocal(text, lang, token);
+  } catch (e) {
+    console.warn("speak failed", e);
+  } finally {
+    if (token === speakToken) setVoice({ state: "idle", progress: null });
+  }
+}
+
+export const stopSpeaking = () => {
+  if (typeof window === "undefined") return;
+  speakToken++;
+  window.speechSynthesis?.cancel();
+  try { currentSource?.stop(); } catch {}
+  currentSource = null;
+  setVoice({ state: "idle", progress: null });
+};
 
 // ---------------------------------------------------------------------------
 // Clip-based recognition: record a short clip, then transcribe it either on

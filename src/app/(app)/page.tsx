@@ -7,13 +7,14 @@ import { Badge, Card, Icon } from "@/components/ui";
 import { briefing, DAY, daySales, daysSince, inr, lowStock, orderTotals, retailerLedger, riskLevel, startOfDay } from "@/lib/domain";
 import { useT } from "@/lib/i18n";
 import { useMaps, useStore } from "@/lib/store";
-import { speak, stopSpeaking } from "@/lib/voice";
+import { speak, stopSpeaking, useVoiceStatus } from "@/lib/voice";
 
 export default function Dashboard() {
   const { t, lang } = useT();
   const s = useStore();
   const { productById, retailerById } = useMaps();
   const [playing, setPlaying] = useState(false);
+  const voice = useVoiceStatus();
   const [shown, setShown] = useState(false);
   const [now] = useState(Date.now);
 
@@ -50,10 +51,14 @@ export default function Dashboard() {
         <span className="pointer-events-none absolute -bottom-10 right-10 h-24 w-24 rounded-full bg-marigold/15" />
         <span className="relative block text-sm opacity-70">{greet}, {s.distributor.owner} {lang === "hi" ? "जी" : ""}</span>
         <span className="relative mt-1 flex items-center gap-3">
-          <span className="-my-2 -ml-2 shrink-0"><Khatu state={playing ? "speaking" : shown ? "happy" : "resting"} size={76} /></span>
+          <span className="-my-2 -ml-2 shrink-0"><Khatu state={playing ? (voice.state === "loading" ? "thinking" : "speaking") : shown ? "happy" : "resting"} size={76} /></span>
           <span className="flex-1">
             <span className="block text-xl font-extrabold leading-tight">{t("briefing")}</span>
-            <span className="block text-sm opacity-70">{t("briefingSub")}</span>
+            <span className="block text-sm opacity-70">
+              {playing && voice.state === "loading"
+                ? (lang === "hi" ? `आवाज़ तैयार हो रही है${voice.progress != null ? ` ${Math.round(voice.progress)}%` : "…"} (पहली बार)` : `Preparing voice${voice.progress != null ? ` ${Math.round(voice.progress)}%` : "…"} (first time only)`)
+                : t("briefingSub")}
+            </span>
           </span>
           <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full bg-marigold ${playing ? "animate-pulse" : ""}`}>
             <Icon name={playing ? "stop" : "play"} className="h-5 w-5" />
