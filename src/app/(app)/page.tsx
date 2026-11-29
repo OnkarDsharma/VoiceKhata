@@ -100,7 +100,7 @@ export default function Dashboard() {
             <span className={`h-1.5 w-1.5 rounded-full ${!online ? "bg-khata" : s.workspace ? "bg-leaf" : "bg-ink-3"}`} />
             {!online ? L("ऑफ़लाइन", "Offline") : s.workspace ? L("सिंक", "Synced") : L("इस डिवाइस पर", "On this device")}
           </span>
-          <button onClick={play} className="flex items-center gap-2 rounded-full bg-ink py-1 pl-1 pr-4 text-sm font-semibold text-white shadow-sm" aria-label={L("आज का हिसाब सुनिए", "Hear today's briefing")}>
+          <button onClick={play} className="min-h-10 flex items-center gap-2 rounded-full bg-ink py-1 pl-1 pr-4 text-sm font-semibold text-white shadow-sm" aria-label={L("आज का हिसाब सुनिए", "Hear today's briefing")}>
             <span className="grid h-9 w-9 place-items-center overflow-hidden rounded-full bg-card"><Khatu state={playing ? (voice.state === "loading" ? "thinking" : "speaking") : "idle"} size={40} /></span>
             {playing
               ? (voice.state === "loading" ? L(`तैयार हो रहा है${voice.progress != null && voice.progress < 99 ? ` ${Math.round(voice.progress)}%` : "…"}`, `Preparing${voice.progress != null && voice.progress < 99 ? ` ${Math.round(voice.progress)}%` : "…"}`) : L("रोकें", "Stop"))

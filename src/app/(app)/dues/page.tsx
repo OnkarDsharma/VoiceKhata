@@ -32,19 +32,19 @@ export default function DuesPage() {
           <button onClick={() => speak(duesReply(null, ctx, s.replyLang), s.replyLang)} className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-sm font-semibold text-white">
             <Icon name="speaker" className="h-4 w-4" />{t("readAloud")}
           </button>
-          <Link href="/order" className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-sm font-semibold">
+          <Link href="/order" className="min-h-10 inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-sm font-semibold">
             <Icon name="mic" className="h-4 w-4" />“Sharma ka kitna baaki?”
           </Link>
         </div>
       </Card>
 
-      <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
+      <ul className="grid overflow-hidden rounded-2xl bg-card ring-1 ring-line lg:grid-cols-2 [&>li]:border-b [&>li]:border-line lg:[&>li:nth-child(odd)]:border-r">
         {rows.map(({ r, l }) => {
           const risk = riskLevel(l);
           const d = daysSince(l.oldestUnpaidAt);
           return (
             <li key={r.id}>
-              <button onClick={() => setOpen(r.id)} className="flex w-full items-center gap-3 rounded-2xl border border-line bg-card p-3 text-left">
+              <button onClick={() => setOpen(r.id)} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left hover:bg-paper/60">
                 <span className={`h-10 w-1.5 shrink-0 rounded-full ${risk === "high" ? "bg-khata" : risk === "watch" ? "bg-marigold" : "bg-leaf"}`} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-bold">{lang === "hi" ? r.nameHi : r.name}</span>

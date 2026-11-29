@@ -45,13 +45,13 @@ export default function StockPage() {
           <button key={String(v)} onClick={() => setOnlyLow(v)} className={`min-h-9 rounded-full border px-3 py-1 ${onlyLow === v ? "border-ink bg-ink text-white" : "border-line bg-card"}`}>{v ? t("lowStock") : t("all")}</button>
         ))}
       </div>
-      <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0 xl:grid-cols-3">
+      <ul className="grid overflow-hidden rounded-2xl bg-card ring-1 ring-line lg:grid-cols-2 [&>li]:border-b [&>li]:border-line lg:[&>li:nth-child(odd)]:border-r">
         {list.map((p) => {
           const lv = levels[p.id];
           const pct = Math.max(0, Math.min(100, (lv.available / (p.reorder * 3)) * 100));
           const isLow = lv.available <= p.reorder;
           return (
-            <li key={p.id} className="rounded-2xl border border-line bg-card p-3">
+            <li key={p.id} className="px-4 py-3">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="min-w-0">
                   <span className="block truncate font-bold">{lang === "hi" ? p.nameHi : p.name}</span>

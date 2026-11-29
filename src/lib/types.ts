@@ -94,6 +94,9 @@ export interface Order {
   voidReason?: string;
   /** When the bill was shared on WhatsApp (radar flags unsent voice bills) */
   sharedAt?: number;
+  /** "khata mein daal do" → credit; "nakad sauda" → paid in cash on the spot */
+  terms?: "credit" | "cash" | "upi";
+  urgent?: boolean;
   updatedAt?: number;
 }
 
@@ -106,6 +109,8 @@ export interface Payment {
   source: "voice" | "manual" | "seed" | "delivery" | "gateway" | "sync";
   createdBy?: string;
   ref?: string;
+  /** Bill this payment is for. Without it, payments settle the oldest bills first. */
+  billId?: string;
   /**
    * Cash in hand and gateway-confirmed payments are verified. UPI/cheque that
    * someone only *said* was paid stays unverified until the owner checks it.
@@ -122,7 +127,7 @@ export interface StockMove {
   id: string;
   productId: string;
   delta: number;
-  reason: "delivery" | "count" | "receive" | "return";
+  reason: "delivery" | "dispatch" | "count" | "receive" | "return";
   ref?: string;
   at: number;
   by?: string;
@@ -136,7 +141,8 @@ export interface AuditEvent {
   by?: string;
   type:
     | "order.create" | "order.void" | "order.share" | "payment.create" | "payment.verify" | "payment.void"
-    | "delivery.update" | "visit.create" | "stock.count" | "memory.learn" | "memory.approve" | "memory.revoke" | "import";
+    | "delivery.update" | "visit.create" | "stock.count" | "memory.learn" | "memory.approve" | "memory.revoke" | "import"
+    | "rate.set" | "rate.approve" | "rate.revoke";
   source?: "voice" | "manual" | "gateway" | "sync" | "seed" | "delivery";
   summary: string;
   ref?: string;
@@ -162,8 +168,16 @@ export interface Distributor {
 }
 
 export interface LearnedAlias {
+  /** normalised key used for matching */
   phrase: string;
-  kind: "product" | "retailer";
+  /** what was actually said, for display ("laal sabun") */
+  spoken?: string;
+  /**
+   * product / retailer: a name → catalogue item or shop
+   * unit:   a local unit word → `value` packets (targetId = productId, or "*" for any)
+   * phrase: a business expression → a meaning (targetId = "credit" | "cash" | "upi" | "urgent")
+   */
+  kind: "product" | "retailer" | "unit" | "phrase";
   targetId: string;
   at: number;
   /** Who taught it. Owner's corrections are approved immediately; others wait for approval. */
@@ -174,6 +188,21 @@ export interface LearnedAlias {
   /** The full sentence the correction came from (for explainability) */
   example?: string;
   uses?: number;
+  /** unit terms: how many packets one of this unit holds */
+  value?: number;
+}
+
+/** A shop's negotiated price for a product (owner-approved before it is used on bills). */
+export interface ShopRate {
+  id: string;
+  retailerId: string;
+  productId: string;
+  price: number;
+  at: number;
+  by?: string;
+  status: "approved" | "pending" | "revoked";
+  reviewedBy?: string;
+  reviewedAt?: number;
 }
 
 export interface VoiceLog {

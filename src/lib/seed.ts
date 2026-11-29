@@ -1,6 +1,6 @@
 import { PRODUCTS, RETAILERS } from "@/data/catalog";
 import { DAY, invoiceNo, orderTotals, startOfDay } from "./domain";
-import type { LearnedAlias, Opening, Order, Payment, StockMove } from "./types";
+import type { LearnedAlias, Opening, Order, Payment, ShopRate, StockMove } from "./types";
 
 function mulberry32(a: number) {
   return () => {
@@ -92,5 +92,8 @@ export function seedHistory(now = Date.now()) {
     { phrase: "chai wala dabba", kind: "product", targetId: "tatatea", at: today - 3 * DAY, by: "u-owner", status: "approved", reviewedBy: "u-owner", reviewedAt: today - 3 * DAY, example: "Mishra ko 2 chai wala dabba" },
     { phrase: "pila packet", kind: "product", targetId: "maggi", at: today - DAY, by: "u-amit", status: "pending", example: "Yadav ko 3 carton pila packet" },
   ];
-  return { orders, payments, openings, invoiceSeq: seq, stockMoves, learned };
+  // a local unit word and a negotiated price, to show memory beyond product names
+  learned.push({ phrase: "bandal", spoken: "bandal", kind: "unit", targetId: "*", value: 12, at: today - 5 * DAY, by: "u-owner", status: "approved", reviewedBy: "u-owner", reviewedAt: today - 5 * DAY, example: "Verma ko 4 bandal parle g" });
+  const rates: ShopRate[] = [{ id: "rate-r02-parleg-80", retailerId: "r02", productId: "parleg-80", price: 205, at: today - 10 * DAY, by: "u-owner", status: "approved", reviewedBy: "u-owner", reviewedAt: today - 10 * DAY }];
+  return { orders, payments, openings, invoiceSeq: seq, stockMoves, learned, rates };
 }

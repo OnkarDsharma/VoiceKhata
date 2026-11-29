@@ -3,7 +3,8 @@
 //   → [order(Sharma, [Parle-G×10, Maggi×5]), payment(Verma, 2000)]
 
 import type { Matcher, MatchResult } from "./match";
-import { normalize, type Token } from "./normalize";
+import { normalize, romanize, tokenize, type Token } from "./normalize";
+import { aliasKey } from "./match";
 
 export interface ParsedItem {
   phrase: string;
@@ -29,6 +30,11 @@ export type Command =
       repeat?: boolean;
       /** retailer came from context ("unko", or the previous sentence), not named */
       retailerInferred?: boolean;
+      /** from learned business expressions */
+      terms?: "credit" | "cash" | "upi";
+      urgent?: boolean;
+      /** the expressions that set them, for explanation */
+      phrasesUsed?: { phrase: string; meaning: string }[];
     }
   | {
       kind: "payment"; retailer: RetailerRef; amount: number | null; mode: "cash" | "upi" | "cheque";
@@ -157,7 +163,7 @@ function extractItems(tokens: Token[], m: Matcher): ParsedItem[] {
     }
     const w = t.v;
     if (NEG_WORDS.has(w) && tokens.slice(i + 1).some((x) => x.t === "num")) { correcting = true; continue; }
-    if (UNITS.has(w)) {
+    if (UNITS.has(w) || m.extraUnits.has(w)) {
       // "3 carton pila packet": a unit word that belongs to a learned product name
       if (cur.words.length && m.matchProduct(`${cur.words.join(" ")} ${w}`).source === "learned") { cur.words.push(w); continue; }
       if (cur.unit && cur.words.length) push();
@@ -221,8 +227,28 @@ function wholeIntent(roman: string, tokens: Token[], m: Matcher, text: string): 
   return null;
 }
 
+/** Find learned business expressions, remove them from the text, and return their meanings. */
+function extractPhrases(roman: string, m: Matcher) {
+  if (!m.phrases.length) return { roman, found: [] as { key: string; meaning: string }[] };
+  let ws = roman.split(" ");
+  const found: { key: string; meaning: string }[] = [];
+  for (const ph of [...m.phrases].sort((a, b) => b.key.split(" ").length - a.key.split(" ").length)) {
+    const n = ph.key.split(" ").length;
+    for (let i = 0; i + n <= ws.length; i++) {
+      if (aliasKey(ws.slice(i, i + n).join(" ")) === ph.key) {
+        found.push(ph);
+        ws = [...ws.slice(0, i), ",", ...ws.slice(i + n)];
+        break;
+      }
+    }
+  }
+  return { roman: ws.join(" "), found };
+}
+
 export function parse(text: string, m: Matcher): ParseResult {
-  const { roman, tokens } = normalize(text);
+  const pre = extractPhrases(romanize(text), m);
+  const roman = pre.roman;
+  const tokens = tokenize(roman);
   if (!tokens.length) return { roman, commands: [] };
   const whole = wholeIntent(roman, tokens, m, text);
   if (whole) return { roman, commands: [whole] };
@@ -310,6 +336,12 @@ export function parse(text: string, m: Matcher): ParseResult {
     }
   }
 
+  // apply business expressions to the order(s) in this utterance
+  if (pre.found.length) {
+    const terms = pre.found.map((f) => f.meaning).find((x) => x === "credit" || x === "cash" || x === "upi") as "credit" | "cash" | "upi" | undefined;
+    const urgent = pre.found.some((f) => f.meaning === "urgent");
+    for (const c of commands) if (c.kind === "order") Object.assign(c, { ...(terms ? { terms } : {}), ...(urgent ? { urgent } : {}), phrasesUsed: pre.found.map((f) => ({ phrase: f.key, meaning: f.meaning })) });
+  }
   const cleaned = commands.filter((c) => c.kind !== "order" || c.items.length > 0 || c.retailer.retailerId || c.repeat || c.excluded.length);
   if (!cleaned.length) return { roman, commands: [{ kind: "unknown", text }] };
   return { roman, commands: cleaned };

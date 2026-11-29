@@ -74,7 +74,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
       <div className="rise max-h-[80vh] w-full max-w-md overflow-hidden rounded-t-3xl bg-card shadow-2xl sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3">
           <h2 className="text-lg font-bold">{title}</h2>
-          <button onClick={onClose} className="rounded-full p-2 text-ink-3 hover:bg-paper" aria-label="Close"><Icon name="x" /></button>
+          <button onClick={onClose} className="grid h-11 w-11 place-items-center rounded-full text-ink-3 hover:bg-paper" aria-label="Close"><Icon name="x" /></button>
         </div>
         <div className="max-h-[calc(80vh-56px)] overflow-y-auto p-3">{children}</div>
       </div>
@@ -84,7 +84,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
 
 /* ---------- small pieces ---------- */
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`rounded-2xl border border-line bg-card p-4 shadow-[0_1px_0_rgba(29,36,56,0.04)] ${className}`}>{children}</div>;
+  return <div className={`rounded-2xl bg-card p-4 ring-1 ring-line ${className}`}>{children}</div>;
 }
 
 export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "ok" | "warn" | "bad" | "learn" }) {

@@ -5,7 +5,8 @@
 // is written. Pure functions — no UI, no storage — so it is testable.
 
 import { allocatePayment, daysSince, inr, live, orderTotals, retailerLedger, stockLevels } from "../domain";
-import type { LearnedAlias, Opening, Order, Payment, Product, Retailer, StockMove, User } from "../types";
+import type { LearnedAlias, Opening, Order, Payment, Product, Retailer, ShopRate, StockMove, User } from "../types";
+import type { MatchResult } from "./match";
 import type { Command, ParsedItem } from "./parse";
 
 export type L10n = { hi: string; en: string };
@@ -19,8 +20,10 @@ export interface ItemPlan {
   source: "learned" | "fuzzy" | "none" | "manual" | "history" | "repeat";
   confidence: number;
   alternatives: string[];
-  /** When Khatu isn't sure it asks: the user taps one of these */
+  /** When Khatu isn't sure it asks: the user taps (or says) one of these */
   ask?: string[];
+  /** negotiated shop price, when one is approved */
+  price?: number;
   reasons: Reason[];
 }
 
@@ -33,6 +36,10 @@ export interface Ctx {
   stockMoves: StockMove[];
   learned: LearnedAlias[];
   users: User[];
+  /** approved shop rates */
+  rates?: ShopRate[];
+  /** learned unit words in force for this user */
+  units?: { key: string; productId: string; value: number }[];
   now?: number;
 }
 
@@ -97,10 +104,20 @@ export function planItems(items: ParsedItem[], rid: string | null, ctx: Ctx, use
       reasons.push({ tone: "bad", text: { hi: `“${i.phrase}” कैटलॉग में नहीं मिला`, en: `“${i.phrase}” isn't in your catalogue` } });
     }
 
-    // Units: convert spoken packets into the catalogue's selling unit
+    // Units: convert spoken packets (or a learned local unit) into the catalogue's selling unit
     let qty = i.qty;
     const p = productId ? pm[productId] : undefined;
-    if (p && i.unitWord) {
+    const local = p && i.unitWord ? ctx.units?.find((u) => u.key === i.unitWord && (u.productId === "*" || u.productId === p.id)) : undefined;
+    if (p && i.unitWord && local) {
+      const n = packCount(p);
+      const packets = i.qty * local.value;
+      const converted = n > 1 ? Math.round((packets / n) * 100) / 100 : packets;
+      reasons.push({ tone: Number.isInteger(converted * 2) ? "ok" : "warn", text: {
+        hi: `सीखी हुई इकाई: 1 ${i.unitWord} = ${local.value} पैकेट → ${i.qty} ${i.unitWord} = ${converted} ${p.unit}`,
+        en: `Learned unit: 1 ${i.unitWord} = ${local.value} packets → ${i.qty} ${i.unitWord} = ${converted} ${p.unit}`,
+      } });
+      qty = converted;
+    } else if (p && i.unitWord) {
       const n = packCount(p);
       if (PIECE_UNITS.has(i.unitWord) && n > 1) {
         const converted = Math.round((i.qty / n) * 100) / 100;
@@ -114,9 +131,36 @@ export function planItems(items: ParsedItem[], rid: string | null, ctx: Ctx, use
       }
     }
     if (i.qtyGuessed && productId) reasons.push({ tone: "warn", text: { hi: "मात्रा नहीं सुनी — 1 मानी", en: "No quantity heard — assumed 1" } });
+    const rate = p && rid ? ctx.rates?.find((x) => x.retailerId === rid && x.productId === p.id && x.status === "approved") : undefined;
+    if (rate && p) reasons.push({ tone: "ok", text: {
+      hi: `${r?.nameHi} का तय रेट ₹${rate.price} (कैटलॉग ₹${p.price}) — ${userName(rate.reviewedBy ?? rate.by)} ने ${fmtDate(rate.reviewedAt ?? rate.at)} को मंज़ूर किया`,
+      en: `${r?.name}'s agreed rate ₹${rate.price} (catalogue ₹${p.price}) — approved by ${userName(rate.reviewedBy ?? rate.by)} on ${fmtDate(rate.reviewedAt ?? rate.at)}`,
+    } });
 
-    return { phrase: i.phrase, productId, qty, source, confidence: i.match.confidence, alternatives: alts, ask, reasons };
+    return { phrase: i.phrase, productId, qty, source, confidence: i.match.confidence, alternatives: alts, ask, price: rate?.price, reasons };
   });
+}
+
+/** A shop name that only weakly matches: ask instead of guessing. */
+export function planRetailer(match: MatchResult, phrase: string): { retailerId: string | null; ask?: string[] } {
+  if (!phrase || match.source === "learned" || !match.id) return { retailerId: match.id, ask: !match.id && match.alternatives.length ? match.alternatives.slice(0, 4) : undefined };
+  const close = match.alternatives.filter((a, k) => (match.altConfidence?.[k] ?? 0) >= match.confidence - 0.08);
+  if (match.confidence < 0.7 || close.length) return { retailerId: null, ask: [match.id, ...close, ...match.alternatives].filter((x, i, arr) => arr.indexOf(x) === i).slice(0, 4) };
+  return { retailerId: match.id };
+}
+
+/** Explain business expressions used ("khata mein daal do"). */
+export function termReasons(c: { terms?: string; urgent?: boolean; phrasesUsed?: { phrase: string; meaning: string }[] }): Reason[] {
+  const out: Reason[] = [];
+  const said = (m: string) => {
+    const ps = (c.phrasesUsed ?? []).filter((p) => p.meaning === m).map((p) => p.phrase);
+    return ps.length ? ` (“${ps.join("”, “")}”)` : "";
+  };
+  if (c.terms === "credit") out.push({ tone: "info", text: { hi: `उधार पर — खाते में चढ़ेगा${said("credit")}`, en: `On credit — goes to the shop's khata${said("credit")}` } });
+  if (c.terms === "cash") out.push({ tone: "ok", text: { hi: `नकद सौदा — बिल की रकम अभी जमा होगी${said("cash")}`, en: `Cash sale — the bill amount is recorded as paid now${said("cash")}` } });
+  if (c.terms === "upi") out.push({ tone: "warn", text: { hi: `UPI से भुगतान — बैंक में जाँचने तक अपुष्ट${said("upi")}`, en: `Paid by UPI — unverified until checked in the bank${said("upi")}` } });
+  if (c.urgent) out.push({ tone: "warn", text: { hi: `जल्दी डिलीवरी${said("urgent")}`, en: `Urgent delivery${said("urgent")}` } });
+  return out;
 }
 
 /** Repeat a shop's last bill ("pichhli baar wala maal"). */
@@ -169,17 +213,17 @@ export function validateOrder(rid: string | null, items: { productId: string | n
 }
 
 /** Explain where a payment goes (oldest bills first) and whether it is proven. */
-export function planPayment(rid: string | null, amount: number | null, mode: string, ctx: Ctx, inferred?: boolean) {
+export function planPayment(rid: string | null, amount: number | null, mode: string, ctx: Ctx, inferred?: boolean, billId?: string) {
   const reasons: Reason[] = [];
   const r = ctx.retailers.find((x) => x.id === rid);
   if (inferred && r) reasons.push({ tone: "info", text: { hi: `“उनके” = ${r.nameHi} (पिछली बात से)`, en: `“unke” = ${r.name} (from the sentence before)` } });
   let settles: ReturnType<typeof allocatePayment>["settles"] = [];
   let advance = 0;
   if (rid && amount) {
-    ({ settles, advance } = allocatePayment(rid, amount, ctx.orders, ctx.payments, ctx.openings));
+    ({ settles, advance } = allocatePayment(rid, amount, ctx.orders, ctx.payments, ctx.openings, billId));
     if (settles.length) reasons.push({ tone: "ok", text: {
-      hi: `सबसे पुराने बिल में लगेगा: ${settles.map((s) => `${s.label} ${inr(s.amount)}${s.full ? " (पूरा)" : ""}`).join(", ")}`,
-      en: `Applied oldest-first: ${settles.map((s) => `${s.label} ${inr(s.amount)}${s.full ? " (cleared)" : ""}`).join(", ")}`,
+      hi: `${billId ? "चुने बिल में" : "सबसे पुराने बिल में"} लगेगा: ${settles.map((s) => `${s.label} ${inr(s.amount)}${s.full ? " (पूरा)" : ""}`).join(", ")}`,
+      en: `${billId ? "Applied to the chosen bill" : "Applied oldest-first"}: ${settles.map((s) => `${s.label} ${inr(s.amount)}${s.full ? " (cleared)" : ""}`).join(", ")}`,
     } });
     if (advance) reasons.push({ tone: "info", text: { hi: `${inr(advance)} एडवांस रहेगा`, en: `${inr(advance)} kept as advance` } });
   }

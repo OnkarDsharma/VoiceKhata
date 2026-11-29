@@ -44,6 +44,7 @@ export function pendingRecords(): SyncRecord[] {
     ...pick("visit", s.visits),
     ...pick("user", s.users),
     ...s.learned.filter((l) => since == null || Math.max(l.at, l.reviewedAt ?? 0) > since).map((l) => ({ kind: "alias", id: `${l.kind}:${l.phrase}`, data: l, updatedAt: Math.max(l.at, l.reviewedAt ?? 0) })),
+    ...s.rates.filter((r) => since == null || Math.max(r.at, r.reviewedAt ?? 0) > since).map((r) => ({ kind: "rate", id: r.id, data: r, updatedAt: Math.max(r.at, r.reviewedAt ?? 0) })),
     // append-only logs: stock moves and audit events
     ...s.stockMoves.filter((m) => since == null || m.at > since).map((m) => ({ kind: "move", id: m.id, data: m, updatedAt: m.at })),
     ...s.events.filter((e) => since == null || e.at > since).map((e) => ({ kind: "event", id: e.id, data: e, updatedAt: e.at })),

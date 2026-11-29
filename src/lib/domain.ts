@@ -54,20 +54,41 @@ export interface Ledger {
 
 export const live = <T extends { voidedAt?: number }>(xs: T[]) => xs.filter((x) => !x.voidedAt);
 
-export function retailerLedger(rid: string, orders: Order[], payments: Payment[], openings: Opening[]): Ledger {
+/**
+ * Settle a shop's bills: payments linked to a specific bill go there first;
+ * everything else clears the oldest bills (FIFO). Returns each bill's remaining due.
+ */
+export function openBills(rid: string, orders: Order[], payments: Payment[], openings: Opening[]) {
   const bills = [
-    ...openings.filter((o) => o.retailerId === rid).map((o) => ({ at: o.date, amt: o.amount })),
-    ...live(orders).filter((o) => o.retailerId === rid).map((o) => ({ at: o.createdAt, amt: orderTotals(o).total })),
+    ...openings.filter((o) => o.retailerId === rid).map((o, i) => ({ id: `opening-${i}`, label: "Opening balance", at: o.date, amt: o.amount, due: o.amount })),
+    ...live(orders).filter((o) => o.retailerId === rid).map((o) => {
+      const amt = orderTotals(o).total;
+      return { id: o.id, label: o.invoiceNo, at: o.createdAt, amt, due: amt };
+    }),
   ].sort((a, b) => a.at - b.at);
+  let pool = 0;
+  for (const p of live(payments).filter((x) => x.retailerId === rid)) {
+    const b = p.billId ? bills.find((x) => x.id === p.billId) : undefined;
+    if (!b) { pool += p.amount; continue; }
+    const take = Math.min(p.amount, b.due);
+    b.due = r2(b.due - take);
+    pool += p.amount - take;
+  }
+  for (const b of bills) {
+    if (pool <= 0) break;
+    const take = Math.min(pool, b.due);
+    b.due = r2(b.due - take);
+    pool = r2(pool - take);
+  }
+  return { bills, advance: r2(pool) };
+}
+
+export function retailerLedger(rid: string, orders: Order[], payments: Payment[], openings: Opening[]): Ledger {
+  const { bills } = openBills(rid, orders, payments, openings);
   const pays = live(payments).filter((p) => p.retailerId === rid);
   const billed = bills.reduce((s, b) => s + b.amt, 0);
   const paid = pays.reduce((s, p) => s + p.amount, 0);
-  let remaining = paid;
-  let oldestUnpaidAt: number | null = null;
-  for (const b of bills) {
-    if (remaining >= b.amt) { remaining -= b.amt; continue; }
-    oldestUnpaidAt = b.at; break;
-  }
+  const oldestUnpaidAt = bills.find((b) => b.due > 0.009)?.at ?? null;
   const lastPaymentAt = pays.length ? Math.max(...pays.map((p) => p.createdAt)) : null;
   return { balance: r2(billed - paid), billed: r2(billed), paid: r2(paid), lastPaymentAt, oldestUnpaidAt };
 }
@@ -96,7 +117,8 @@ export interface StockLevel { onHand: number; reserved: number; available: numbe
 
 /**
  * Stock is derived, never overwritten: on-hand = opening + append-only moves
- * (deliveries out, counts, receipts); reserved = confirmed bills not yet delivered.
+ * (dispatch/delivery out, failed-delivery returns, counts); reserved = confirmed
+ * bills still in the godown (not yet dispatched).
  * So a confirmed order can't deduct stock twice, and offline phones can't clobber it.
  */
 export function stockLevels(products: Product[], orders: Order[], moves: StockMove[] = []): Record<string, StockLevel> {
@@ -104,7 +126,8 @@ export function stockLevels(products: Product[], orders: Order[], moves: StockMo
   for (const p of products) out[p.id] = { onHand: p.stock, reserved: 0, available: p.stock };
   for (const m of moves) if (out[m.productId]) out[m.productId].onHand += m.delta;
   for (const o of live(orders)) {
-    if (o.source === "seed" || o.delivery?.status === "delivered") continue;
+    // dispatched or delivered bills have already left via a stock move; don't count them twice
+    if (o.source === "seed" || o.delivery?.status === "delivered" || o.delivery?.status === "out") continue;
     for (const it of o.items) if (out[it.productId]) out[it.productId].reserved += it.qty;
   }
   for (const k in out) {
@@ -119,28 +142,19 @@ export const lowStock = (products: Product[], levels?: Record<string, StockLevel
   return products.filter((p) => av(p) <= p.reorder).sort((a, b) => av(a) / a.reorder - av(b) / b.reorder);
 };
 
-/** FIFO: which bills a payment settles (oldest first), for "purane udhaar mein laga dena". */
-export function allocatePayment(rid: string, amount: number, orders: Order[], payments: Payment[], openings: Opening[]) {
-  const bills = [
-    ...openings.filter((o) => o.retailerId === rid).map((o) => ({ label: "Opening balance", at: o.date, amt: o.amount })),
-    ...live(orders).filter((o) => o.retailerId === rid).map((o) => ({ label: o.invoiceNo, at: o.createdAt, amt: orderTotals(o).total })),
-  ].sort((a, b) => a.at - b.at);
-  let paid = live(payments).filter((p) => p.retailerId === rid).reduce((a, p) => a + p.amount, 0);
-  const open: { label: string; at: number; due: number }[] = [];
-  for (const b of bills) {
-    if (paid >= b.amt) { paid -= b.amt; continue; }
-    open.push({ label: b.label, at: b.at, due: r2(b.amt - paid) });
-    paid = 0;
-  }
+/** Where a new payment would go: the chosen bill first (if any), then oldest-first. */
+export function allocatePayment(rid: string, amount: number, orders: Order[], payments: Payment[], openings: Opening[], billId?: string) {
+  const open = openBills(rid, orders, payments, openings).bills.filter((b) => b.due > 0.009);
+  const ordered = billId ? [...open.filter((b) => b.id === billId), ...open.filter((b) => b.id !== billId)] : open;
   let left = amount;
-  const settles: { label: string; at: number; amount: number; full: boolean }[] = [];
-  for (const b of open) {
+  const settles: { id: string; label: string; at: number; amount: number; full: boolean }[] = [];
+  for (const b of ordered) {
     if (left <= 0) break;
     const take = Math.min(left, b.due);
-    settles.push({ label: b.label, at: b.at, amount: r2(take), full: take >= b.due });
+    settles.push({ id: b.id, label: b.label, at: b.at, amount: r2(take), full: take >= b.due });
     left = r2(left - take);
   }
-  return { settles, advance: left > 0 ? left : 0 };
+  return { settles, advance: left > 0 ? left : 0, open };
 }
 
 interface BriefingInput {

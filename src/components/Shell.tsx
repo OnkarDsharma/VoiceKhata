@@ -75,7 +75,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </ul>
         </nav>
         <div className="space-y-3 border-t border-line pt-4">
-          <Link href="/more" className="flex items-center gap-2 rounded-xl px-2 py-1 text-sm" title={syncTitle}>
+          <Link href="/more" className="min-h-10 flex items-center gap-2 rounded-xl px-2 py-1 text-sm" title={syncTitle}>
             <span className="relative grid h-8 w-8 place-items-center rounded-full bg-marigold-2 font-bold text-saffron">
               {user?.name[0] ?? "?"}
               <span className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-paper ${syncDot}`} />

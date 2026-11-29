@@ -15,10 +15,20 @@ export default function DeliveriesPage() {
   const s = useStore();
   const { retailerById } = useMaps();
   const [open, setOpen] = useState<string | null>(null);
-  const [tab, setTab] = useState<"pending" | "done">("pending");
-  const pending = s.orders.filter((o) => (o.delivery?.status ?? "pending") !== "delivered").sort((a, b) => a.createdAt - b.createdAt);
-  const done = s.orders.filter((o) => o.delivery?.status === "delivered").sort((a, b) => (b.delivery?.at ?? 0) - (a.delivery?.at ?? 0)).slice(0, 30);
-  const list = tab === "pending" ? pending : done;
+  const [tab, setTab] = useState<"pending" | "out" | "done">("pending");
+  const liveOrders = s.orders.filter((o) => !o.voidedAt);
+  // urgent bills first, then oldest first
+  const byPriority = (a: (typeof s.orders)[number], b: (typeof s.orders)[number]) => Number(!!b.urgent) - Number(!!a.urgent) || a.createdAt - b.createdAt;
+  const pending = liveOrders.filter((o) => ["pending", "failed", undefined].includes(o.delivery?.status)).sort(byPriority);
+  const out = liveOrders.filter((o) => o.delivery?.status === "out").sort(byPriority);
+  const done = liveOrders.filter((o) => o.delivery?.status === "delivered").sort((a, b) => (b.delivery?.at ?? 0) - (a.delivery?.at ?? 0)).slice(0, 30);
+  const list = tab === "pending" ? pending : tab === "out" ? out : done;
+  const dispatchAll = () => {
+    if (!confirm(L(`${pending.length} बिल गाड़ी में लोड करें? स्टॉक गोदाम से घटेगा।`, `Load ${pending.length} bills onto the vehicle? Stock leaves the godown.`))) return;
+    pending.forEach((o) => s.setDelivery(o.id, { status: "out" }));
+    toast(L(`${pending.length} बिल रवाना`, `${pending.length} bills dispatched`));
+    setTab("out");
+  };
   const cashToday = s.payments.filter((p) => p.source === "delivery" && p.createdAt >= new Date().setHours(0, 0, 0, 0)).reduce((a, p) => a + p.amount, 0);
 
   return (
@@ -28,20 +38,23 @@ export default function DeliveriesPage() {
           <h1 className="text-2xl font-extrabold">{L("डिलीवरी", "Deliveries")}</h1>
           <p className="text-sm text-ink-3">{pending.length} {L("बाकी", "pending")} · {L("आज कैश", "cash today")} <b className="num">{inr(cashToday)}</b></p>
         </div>
-        <Link href="/order" className="flex items-center gap-1 rounded-full bg-marigold px-3 py-1.5 text-sm font-bold text-white"><Icon name="mic" className="h-4 w-4" />{L("बोलिए", "Speak")}</Link>
+        <Link href="/order" className="min-h-10 flex items-center gap-1 rounded-full bg-marigold px-3 py-1.5 text-sm font-bold text-white"><Icon name="mic" className="h-4 w-4" />{L("बोलिए", "Speak")}</Link>
       </div>
       <p className="rounded-xl bg-marigold-2 px-3 py-2 text-sm text-saffron">🎤 “Sharma ka maal deliver ho gaya, 3000 cash mila”</p>
       <div className="flex gap-2 text-sm font-semibold">
-        {(["pending", "done"] as const).map((t) => (
-          <button key={t} onClick={() => setTab(t)} className={`rounded-full border px-3 py-1 ${tab === t ? "border-ink bg-ink text-white" : "border-line bg-card"}`}>{t === "pending" ? L("बाकी", "Pending") : L("हो गई", "Delivered")}</button>
+        {(["pending", "out", "done"] as const).map((t) => (
+          <button key={t} onClick={() => setTab(t)} className={`min-h-10 rounded-full border px-3 py-1 ${tab === t ? "border-ink bg-ink text-white" : "border-line bg-card"}`}>
+            {t === "pending" ? `${L("लोड करना है", "To dispatch")} · ${pending.length}` : t === "out" ? `${L("रास्ते में", "Out")} · ${out.length}` : L("हो गई", "Delivered")}
+          </button>
         ))}
+        {tab === "pending" && pending.length > 0 && <button onClick={dispatchAll} className="ml-auto min-h-10 rounded-full bg-ink px-3 py-1 text-white">🚚 {L("सब लोड करें", "Dispatch all")}</button>}
       </div>
-      <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
+      <ul className="grid overflow-hidden rounded-2xl bg-card ring-1 ring-line lg:grid-cols-2 [&>li]:border-b [&>li]:border-line lg:[&>li:nth-child(odd)]:border-r">
         {list.map((o) => {
           const r = retailerById[o.retailerId];
           return (
             <li key={o.id}>
-              <button onClick={() => setOpen(o.id)} className="flex w-full items-center gap-3 rounded-2xl border border-line bg-card p-3 text-left">
+              <button onClick={() => setOpen(o.id)} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left hover:bg-paper/60">
                 <span className={`grid h-10 w-10 place-items-center rounded-full ${o.delivery?.status === "delivered" ? "bg-leaf-2 text-leaf" : o.delivery?.status === "failed" ? "bg-khata-2 text-khata" : "bg-marigold-2 text-saffron"}`}><Icon name={o.delivery?.status === "delivered" ? "check" : "truck"} /></span>
                 <span className="min-w-0 flex-1">
                   <b className="block truncate">{lang === "hi" ? r?.nameHi : r?.name}</b>
@@ -50,6 +63,7 @@ export default function DeliveriesPage() {
                 <span className="text-right">
                   <b className="block num">{inr(orderTotals(o).total)}</b>
                   {o.delivery?.status === "failed" && <Badge tone="bad">{L("नहीं हुई", "failed")}</Badge>}
+                  {o.urgent && <Badge tone="bad">⚡ {L("जल्दी", "urgent")}</Badge>}
                   {o.delivery?.signature && <Badge tone="ok">✍</Badge>}
                 </span>
               </button>
@@ -80,7 +94,7 @@ function DeliverySheet({ orderId, onClose }: { orderId: string | null; onClose: 
   const complete = (ok: boolean) => {
     s.setDelivery(o.id, { status: ok ? "delivered" : "failed", cashCollected: Number(cash) || undefined, signature: sig ?? undefined });
     const amt = Number(cash);
-    if (ok && amt > 0) s.addPayment(r.id, amt, mode, "delivery", o.invoiceNo);
+    if (ok && amt > 0) s.addPayment(r.id, amt, mode, "delivery", o.invoiceNo, o.id);
     toast(ok ? `✓ ${L("डिलीवर", "Delivered")}${amt ? ` · ${inr(amt)}` : ""}` : L("डिलीवरी नहीं हुई — नोट किया", "Marked as failed"), ok ? "ok" : "warn");
     setCash(""); setSig(null); onClose();
   };
@@ -108,6 +122,11 @@ function DeliverySheet({ orderId, onClose }: { orderId: string | null; onClose: 
               {(["cash", "upi"] as const).map((m) => <button key={m} onClick={() => setMode(m)} className={`rounded-xl border px-3 text-sm font-semibold ${mode === m ? "border-ink bg-ink text-white" : "border-line"}`}>{m === "cash" ? L("नकद", "Cash") : "UPI"}</button>)}
             </div>
             <SignaturePad onChange={setSig} label={L("दुकानदार के साइन", "Retailer signature")} />
+            {o.delivery?.status !== "out" && (
+              <button onClick={() => { s.setDelivery(o.id, { status: "out" }); toast(L("गाड़ी में लोड — स्टॉक गोदाम से घटा", "Dispatched — stock left the godown")); onClose(); }} className="min-h-12 w-full rounded-2xl border-2 border-ink font-bold">
+                🚚 {L("गाड़ी में लोड करें (रवाना)", "Load & dispatch")}
+              </button>
+            )}
             <div className="grid grid-cols-3 gap-2">
               <button onClick={() => complete(false)} className="rounded-2xl border border-khata/30 py-3 font-bold text-khata">{L("नहीं हुई", "Failed")}</button>
               <button onClick={() => complete(true)} className="col-span-2 rounded-2xl bg-leaf py-3 font-bold text-white">✓ {L("डिलीवर हो गया", "Delivered")}</button>

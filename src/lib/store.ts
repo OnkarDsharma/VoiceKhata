@@ -7,7 +7,7 @@ import { inr, invoiceNo, orderTotals, stockLevels } from "./domain";
 import { aliasKey } from "./nlu/match";
 import { seedHistory } from "./seed";
 import type {
-  AuditEvent, Delivery, Distributor, Lang, LearnedAlias, Opening, Order, OrderItem, Payment, Product, Retailer, Role, StockMove, User, Visit, VoiceLog,
+  AuditEvent, Delivery, Distributor, Lang, LearnedAlias, Opening, Order, OrderItem, Payment, Product, Retailer, Role, ShopRate, StockMove, User, Visit, VoiceLog,
 } from "./types";
 
 export interface Workspace { id: string; secret: string }
@@ -40,6 +40,8 @@ interface State {
   /** @deprecated v1/v2 alias maps — the business memory now lives in `learned` */
   aliases: { product: Record<string, string>; retailer: Record<string, string> };
   learned: LearnedAlias[];
+  /** Negotiated per-shop prices */
+  rates: ShopRate[];
   voiceLogs: VoiceLog[];
   workspace: Workspace | null;
   sync: SyncState;
@@ -62,10 +64,10 @@ interface Actions {
   login(id: string, pin: string): boolean;
   logout(): void;
   // trade (amounts are immutable once written; corrections are voids + new entries)
-  createOrder(retailerId: string, items: OrderItem[], source: Order["source"], transcript?: string, captureMs?: number): Order;
+  createOrder(retailerId: string, items: OrderItem[], source: Order["source"], transcript?: string, captureMs?: number, extra?: { terms?: Order["terms"]; urgent?: boolean }): Order;
   voidOrder(id: string, reason: string): boolean;
   markShared(orderId: string): void;
-  addPayment(retailerId: string, amount: number, mode: Payment["mode"], source: Payment["source"], ref?: string): Payment;
+  addPayment(retailerId: string, amount: number, mode: Payment["mode"], source: Payment["source"], ref?: string, billId?: string): Payment;
   verifyPayment(id: string): void;
   voidPayment(id: string): void;
   addVisit(v: Omit<Visit, "id" | "at" | "userId" | "updatedAt">): Visit;
@@ -75,11 +77,14 @@ interface Actions {
   upsertRetailers(list: Retailer[], replace?: boolean): void;
   updateRetailer(id: string, patch: Partial<Retailer>): void;
   // business memory
-  learn(kind: "product" | "retailer", phrase: string, targetId: string, example?: string): LearnedAlias | null;
-  approve(kind: "product" | "retailer", phrase: string): void;
-  revoke(kind: "product" | "retailer", phrase: string): void;
+  learn(kind: LearnedAlias["kind"], phrase: string, targetId: string, example?: string, value?: number): LearnedAlias | null;
+  approve(kind: LearnedAlias["kind"], phrase: string): void;
+  revoke(kind: LearnedAlias["kind"], phrase: string): void;
   /** @deprecated use revoke */
-  forget(kind: "product" | "retailer", phrase: string): void;
+  forget(kind: LearnedAlias["kind"], phrase: string): void;
+  setRate(retailerId: string, productId: string, price: number): ShopRate;
+  approveRate(id: string): void;
+  revokeRate(id: string): void;
   logVoice(transcript: string, kinds: string[], engine?: VoiceLog["engine"]): string;
   markCorrected(logId: string): void;
   // sync
@@ -128,6 +133,7 @@ const initial = (): State => ({
   invoiceSeq: 1,
   aliases: { product: {}, retailer: {} },
   learned: [],
+  rates: [],
   voiceLogs: [],
   workspace: null,
   sync: { lastPushAt: null, lastPullAt: null, lastError: null, busy: false },
@@ -186,23 +192,31 @@ export const useStore = create<State & Actions>()(
               ? { orderId: o.id, status: "delivered" as const, userId: "u-ravi", at: o.createdAt + 5 * 3_600_000 }
               : { orderId: o.id, status: "pending" as const },
             captureMs: o.source === "voice" ? 25_000 + ((i * 7919) % 70_000) : undefined,
+            // history bills were already sent to the retailer
+            sharedAt: o.createdAt + 120_000,
           }));
+          // demo: one of today's voice bills was never sent on WhatsApp, and one is marked urgent
+          const unsent = orders.filter((o) => o.source === "voice" && o.createdAt < now() - 2.5 * 3_600_000 && o.createdAt > now() - 2 * 86_400_000).slice(-1)[0];
+          if (unsent) delete (unsent as Partial<Order>).sharedAt;
+          const urgent = orders.filter((o) => o.delivery.status === "pending" && o.createdAt < now() - 5 * 3_600_000).slice(-1)[0];
+          if (urgent) (urgent as Order).urgent = true;
           // Catalogue stock numbers are what's *available*; add back what pending demo bills reserve.
           const reserved = new Map<string, number>();
           for (const o of orders) if (o.delivery.status !== "delivered" && o.source !== "seed") for (const it of o.items) reserved.set(it.productId, (reserved.get(it.productId) ?? 0) + it.qty);
           const products = get().products.map((p) => ({ ...p, stock: p.stock + (reserved.get(p.id) ?? 0) }));
-          set({ seeded: true, products, orders, payments: h.payments, openings: h.openings, invoiceSeq: h.invoiceSeq, stockMoves: h.stockMoves, learned: h.learned });
+          set({ seeded: true, products, orders, payments: h.payments, openings: h.openings, invoiceSeq: h.invoiceSeq, stockMoves: h.stockMoves, learned: [...h.learned, ...DEFAULT_TERMS], rates: h.rates });
         },
         startDemo() {
           set({ ...initial(), onboarded: true, lang: get().lang, replyLang: get().replyLang });
           get().ensureSeeded();
         },
         startLive(d, owner) {
+          const terms = DEFAULT_TERMS;
           const ownerUser: User = { id: `u-${uid()}`, name: owner.name, role: "owner", pinHash: "", active: true, updatedAt: now() };
           ownerUser.pinHash = hashPin(ownerUser.id, owner.pin);
           set({
             ...initial(), lang: get().lang, replyLang: get().replyLang, onboarded: true, seeded: true, mode: "live", distributor: d,
-            products: [], retailers: [], users: [ownerUser], currentUserId: ownerUser.id,
+            products: [], retailers: [], users: [ownerUser], currentUserId: ownerUser.id, learned: terms,
           });
         },
         reset() {
@@ -239,18 +253,21 @@ export const useStore = create<State & Actions>()(
         },
         logout: () => set({ currentUserId: null }),
 
-        createOrder(retailerId, items, source, transcript, captureMs) {
+        createOrder(retailerId, items, source, transcript, captureMs, extra) {
           const t = now();
           const seq = get().invoiceSeq;
           const id = `o${seq}-${uid()}`;
           const order: Order = {
             id, invoiceNo: invoiceNo(t, seq), retailerId, items, createdAt: t, source, transcript,
             createdBy: me(), captureMs, delivery: { orderId: id, status: "pending" }, updatedAt: t,
+            ...(extra?.terms ? { terms: extra.terms } : {}), ...(extra?.urgent ? { urgent: true } : {}),
           };
           // No stock is deducted here: a confirmed bill *reserves* stock; delivery moves it out.
           set({ orders: [...get().orders, order], invoiceSeq: seq + 1 });
           const r = get().retailers.find((x) => x.id === retailerId);
-          log({ type: "order.create", source: source === "voice" ? "voice" : "manual", ref: id, summary: `${order.invoiceNo} · ${r?.name} · ${inr(orderTotals(order).total)}` });
+          log({ type: "order.create", source: source === "voice" ? "voice" : "manual", ref: id, summary: `${order.invoiceNo} · ${r?.name} · ${inr(orderTotals(order).total)}${order.terms ? ` · ${order.terms}` : ""}${order.urgent ? " · urgent" : ""}` });
+          // "nakad sauda": paid on the spot → record the payment against this very bill
+          if (extra?.terms === "cash" || extra?.terms === "upi") get().addPayment(retailerId, orderTotals(order).total, extra.terms, source === "voice" ? "voice" : "manual", order.invoiceNo, id);
           return order;
         },
         voidOrder(id, reason) {
@@ -268,10 +285,10 @@ export const useStore = create<State & Actions>()(
           set({ orders: get().orders.map((x) => (x.id === orderId ? { ...x, sharedAt: t, updatedAt: t } : x)) });
           log({ type: "order.share", ref: orderId, summary: `${o.invoiceNo} sent on WhatsApp` });
         },
-        addPayment(retailerId, amount, mode, source, ref) {
+        addPayment(retailerId, amount, mode, source, ref, billId) {
           const t = now();
           const verified = autoVerified(mode, source);
-          const p: Payment = { id: `p${uid()}${t.toString(36)}`, retailerId, amount, mode, createdAt: t, source, createdBy: me(), ref, verified, updatedAt: t };
+          const p: Payment = { id: `p${uid()}${t.toString(36)}`, retailerId, amount, mode, createdAt: t, source, createdBy: me(), ref, verified, updatedAt: t, ...(billId ? { billId } : {}) };
           set({ payments: [...get().payments, p] });
           const r = get().retailers.find((x) => x.id === retailerId);
           log({ type: "payment.create", source: source === "voice" ? "voice" : source === "gateway" ? "gateway" : source === "delivery" ? "delivery" : "manual", ref: p.id, summary: `${inr(amount)} ${mode.toUpperCase()} from ${r?.name}${verified ? "" : " (unverified)"}` });
@@ -308,12 +325,25 @@ export const useStore = create<State & Actions>()(
               ? { ...x, delivery: { ...(x.delivery ?? { orderId, status: "pending" }), ...patch, userId: me(), at: t }, updatedAt: t }
               : x)),
           });
-          // Stock leaves the godown on delivery. Move ids are deterministic → idempotent across retries/sync.
-          if (patch.status === "delivered" && was !== "delivered") {
-            const have = new Set(get().stockMoves.map((m) => m.id));
-            const moves = o.items.map((it) => ({ id: `mv-${orderId}-${it.productId}`, productId: it.productId, delta: -it.qty, reason: "delivery" as const, ref: orderId, at: t, by: me() }))
-              .filter((m) => !have.has(m.id));
-            set({ stockMoves: [...get().stockMoves, ...moves] });
+          // Stock physically leaves the godown at dispatch (or at delivery if it was never dispatched).
+          // A failed delivery brings it back. Move ids are deterministic → idempotent across retries/sync.
+          // Each dispatch attempt gets its own deterministic ids (attempt 0, 1, 2…), so retries and
+          // sync are idempotent, and a re-dispatch after a failed delivery deducts again.
+          const mine = get().stockMoves.filter((m) => m.ref === orderId);
+          const outs = mine.filter((m) => m.reason === "dispatch" || m.reason === "delivery").length / Math.max(1, o.items.length);
+          const rets = mine.filter((m) => m.reason === "return").length / Math.max(1, o.items.length);
+          const isOut = outs > rets;
+          const suffix = (n: number) => (n > 0 ? `-r${n}` : "");
+          if ((patch.status === "out" || patch.status === "delivered") && !isOut) {
+            const reason = patch.status === "out" ? ("dispatch" as const) : ("delivery" as const);
+            const n = Math.floor(outs);
+            const moves = o.items.map((it) => ({ id: `mv-${orderId}-${it.productId}${suffix(n)}`, productId: it.productId, delta: -it.qty, reason, ref: orderId, at: t, by: me() }));
+            set({ stockMoves: [...get().stockMoves, ...moves.filter((m) => !mine.some((x) => x.id === m.id))] });
+          }
+          if (patch.status === "failed" && isOut) {
+            const n = Math.floor(rets);
+            const moves = o.items.map((it) => ({ id: `mv-ret-${orderId}-${it.productId}${suffix(n)}`, productId: it.productId, delta: it.qty, reason: "return" as const, ref: orderId, at: t, by: me(), note: "Delivery failed — back to godown" }));
+            set({ stockMoves: [...get().stockMoves, ...moves.filter((m) => !mine.some((x) => x.id === m.id))] });
           }
           log({ type: "delivery.update", source: "delivery", ref: orderId, summary: `${o.invoiceNo} → ${patch.status ?? was}${patch.cashCollected ? ` · ${inr(patch.cashCollected)} collected` : ""}${patch.signature ? " · signed" : ""}` });
         },
@@ -348,18 +378,20 @@ export const useStore = create<State & Actions>()(
           set({ retailers: get().retailers.map((r) => (r.id === id ? { ...r, ...patch, updatedAt: now() } : r)) });
         },
 
-        learn(kind, phrase, targetId, example) {
+        learn(kind, phrase, targetId, example, value) {
           const key = aliasKey(phrase);
           if (!key) return null;
           const role = get().users.find((u) => u.id === get().currentUserId)?.role;
           const t = now();
           const entry: LearnedAlias = {
-            phrase: key, kind, targetId, at: t, by: me(), example,
+            phrase: key, spoken: phrase.trim(), kind, targetId, at: t, by: me(), example, ...(value ? { value } : {}),
             status: role === "owner" ? "approved" : "pending",
             ...(role === "owner" ? { reviewedBy: me(), reviewedAt: t } : {}),
           };
           set({ learned: [entry, ...get().learned.filter((l) => !(l.kind === kind && l.phrase === key))] });
-          const target = kind === "product" ? get().products.find((p) => p.id === targetId)?.name : get().retailers.find((r) => r.id === targetId)?.name;
+          const target = kind === "product" ? get().products.find((p) => p.id === targetId)?.name
+            : kind === "retailer" ? get().retailers.find((r) => r.id === targetId)?.name
+              : kind === "unit" ? `${value} packets${targetId !== "*" ? ` (${get().products.find((p) => p.id === targetId)?.name})` : ""}` : targetId;
           log({ type: "memory.learn", summary: `"${key}" → ${target}${entry.status === "pending" ? " (awaiting approval)" : ""}` });
           return entry;
         },
@@ -374,6 +406,35 @@ export const useStore = create<State & Actions>()(
           log({ type: "memory.revoke", summary: `"${phrase}" removed from memory` });
         },
         forget(kind, phrase) { get().revoke(kind, phrase); },
+        setRate(retailerId, productId, price) {
+          const role = get().users.find((u) => u.id === get().currentUserId)?.role;
+          const t = now();
+          const rate: ShopRate = {
+            id: `rate-${retailerId}-${productId}-${t.toString(36)}`, retailerId, productId, price, at: t, by: me(),
+            status: role === "owner" ? "approved" : "pending", ...(role === "owner" ? { reviewedBy: me(), reviewedAt: t } : {}),
+          };
+          // a new approved rate replaces the previous one for this shop+product (kept as revoked history)
+          set({
+            rates: [rate, ...get().rates.map((r) => (rate.status === "approved" && r.retailerId === retailerId && r.productId === productId && r.status !== "revoked" ? { ...r, status: "revoked" as const, reviewedAt: t, reviewedBy: me() } : r))],
+          });
+          log({ type: "rate.set", summary: `${get().retailers.find((r) => r.id === retailerId)?.name} · ${get().products.find((p) => p.id === productId)?.name} @ ${inr(price)}${rate.status === "pending" ? " (awaiting approval)" : ""}` });
+          return rate;
+        },
+        approveRate(id) {
+          const t = now();
+          const r0 = get().rates.find((r) => r.id === id);
+          if (!r0) return;
+          set({
+            rates: get().rates.map((r) => (r.id === id ? { ...r, status: "approved", reviewedBy: me(), reviewedAt: t }
+              : r.retailerId === r0.retailerId && r.productId === r0.productId && r.status === "approved" ? { ...r, status: "revoked", reviewedBy: me(), reviewedAt: t } : r)),
+          });
+          log({ type: "rate.approve", summary: `Rate ${inr(r0.price)} approved` });
+        },
+        revokeRate(id) {
+          const t = now();
+          set({ rates: get().rates.map((r) => (r.id === id ? { ...r, status: "revoked", reviewedBy: me(), reviewedAt: t } : r)) });
+          log({ type: "rate.revoke", summary: `Rate removed` });
+        },
         logVoice(transcript, kinds, engine = "browser") {
           const id = uid();
           set({ voiceLogs: [{ id, at: now(), transcript, kinds, corrected: false, userId: me(), engine }, ...get().voiceLogs].slice(0, 500) });
@@ -429,6 +490,16 @@ export const useStore = create<State & Actions>()(
             visits: union(s.visits, "visit"),
             users: lww(s.users, "user"),
             stockMoves: union(s.stockMoves, "move"),
+            rates: (() => {
+              const map = new Map(s.rates.map((r) => [r.id, r]));
+              for (const r of records) {
+                if (r.kind !== "rate") continue;
+                const d = r.data as ShopRate;
+                const cur = map.get(d.id);
+                if (!cur || (cur.reviewedAt ?? cur.at) < (d.reviewedAt ?? d.at)) map.set(d.id, d);
+              }
+              return [...map.values()].sort((a, b) => b.at - a.at);
+            })(),
             events: union(s.events, "event").sort((a, b) => a.at - b.at),
             learned,
           };
@@ -441,7 +512,7 @@ export const useStore = create<State & Actions>()(
     },
     {
       name: "voicekhata-v1",
-      version: 3,
+      version: 4,
       storage: createJSONStorage(() => localStorage),
       skipHydration: true,
       migrate: (persisted, version) => {
@@ -465,6 +536,10 @@ export const useStore = create<State & Actions>()(
             learned: (p.learned ?? []).map((l) => ({ ...l, status: l.status ?? "approved", by: l.by ?? "u-owner" })),
           };
         }
+        if (version < 4) {
+          const have = new Set((p.learned ?? []).map((l) => `${l.kind}:${l.phrase}`));
+          p = { ...p, rates: p.rates ?? [], learned: [...(p.learned ?? []), ...DEFAULT_TERMS.filter((l) => !have.has(`${l.kind}:${l.phrase}`))] };
+        }
         return p as State;
       },
       partialize: (s) => ({ ...s, sync: { ...s.sync, busy: false } }),
@@ -472,16 +547,38 @@ export const useStore = create<State & Actions>()(
   ),
 );
 
+const inForce = (l: LearnedAlias, userId: string | null) => l.status !== "revoked" && !(l.status === "pending" && l.by !== userId);
+
 /** The vocabulary in force for this user: team-approved terms + this user's own pending ones. */
 export function activeAliases(learned: LearnedAlias[], userId: string | null) {
-  const out = { product: {} as Record<string, string>, retailer: {} as Record<string, string> };
+  const out = {
+    product: {} as Record<string, string>,
+    retailer: {} as Record<string, string>,
+    units: [] as { key: string; productId: string; value: number }[],
+    phrases: [] as { key: string; meaning: string }[],
+  };
   for (const l of learned) {
-    if (l.status === "revoked") continue;
-    if (l.status === "pending" && l.by !== userId) continue;
-    out[l.kind][l.phrase] ??= l.targetId;
+    if (!inForce(l, userId)) continue;
+    if (l.kind === "product" || l.kind === "retailer") out[l.kind][l.phrase] ??= l.targetId;
+    else if (l.kind === "unit" && l.value) out.units.push({ key: l.phrase, productId: l.targetId, value: l.value });
+    else if (l.kind === "phrase") out.phrases.push({ key: l.phrase, meaning: l.targetId });
   }
   return out;
 }
+
+/** Approved negotiated price for a shop + product, if any. */
+export const shopRate = (rates: ShopRate[], retailerId: string | null, productId: string) =>
+  retailerId ? rates.find((r) => r.retailerId === retailerId && r.productId === productId && r.status === "approved") : undefined;
+
+/** Business expressions every new workspace starts with (owner can add or remove). */
+const DEFAULT_TERMS: LearnedAlias[] = [
+  ["khata mein daal do", "credit"], ["khate mein daal do", "credit"], ["khata mein likh do", "credit"], ["udhaar mein likh do", "credit"],
+  ["nakad sauda", "cash"], ["cash mein diya", "cash"], ["paisa haath mein mila", "cash"],
+  ["upi se pay kar diya", "upi"],
+  ["jaldi bhejna", "urgent"], ["aaj hi bhejna", "urgent"], ["urgent hai", "urgent"],
+].map(([spoken, meaning]) => ({
+  phrase: aliasKey(spoken), spoken, kind: "phrase" as const, targetId: meaning, at: 0, by: "u-owner", status: "approved" as const,
+}));
 
 export function useMaps() {
   const products = useStore((s) => s.products);

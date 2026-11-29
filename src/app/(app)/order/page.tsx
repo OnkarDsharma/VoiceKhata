@@ -5,11 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Khatu, type KhatuState } from "@/components/Khatu";
 import { ProductPicker, RetailerPicker } from "@/components/Pickers";
 import { Badge, Card, Icon, toast } from "@/components/ui";
-import { inr, lineTotals, orderTotals, retailerLedger, stockLevels } from "@/lib/domain";
+import { inr, lineTotals, openBills, orderTotals, retailerLedger, stockLevels } from "@/lib/domain";
 import { useT } from "@/lib/i18n";
 import { createMatcher } from "@/lib/nlu/match";
 import { parse, yesNo, type Command } from "@/lib/nlu/parse";
-import { planItems, planPayment, repeatItems, validateOrder, type Ctx, type Reason } from "@/lib/nlu/understand";
+import { romanize } from "@/lib/nlu/normalize";
+import { planItems, planPayment, planRetailer, repeatItems, termReasons, validateOrder, type Ctx, type Reason } from "@/lib/nlu/understand";
 import { duesReply, orderReadback, paymentReadback, stockReply } from "@/lib/replies";
 import { whatsappText, waLink } from "@/lib/share";
 import { activeAliases, can, useCurrentUser, useMaps, useStore } from "@/lib/store";
@@ -18,13 +19,14 @@ import { browserSpeechBlocked, speak, stopSpeaking, useClipRecorder, useSpeechRe
 import { outcomeLabel } from "@/lib/labels";
 
 type Src = "learned" | "fuzzy" | "none" | "manual" | "history" | "repeat";
-interface DItem { key: string; phrase: string; productId: string | null; qty: number; source: Src; confidence: number; alternatives: string[]; justLearned?: boolean; reasons?: Reason[]; ask?: string[] }
+interface DItem { key: string; phrase: string; productId: string | null; qty: number; source: Src; confidence: number; alternatives: string[]; justLearned?: boolean; reasons?: Reason[]; ask?: string[]; price?: number }
 interface DOrder {
   key: string; kind: "order"; retailerId: string | null; retailerPhrase: string; retailerSource: Src; retailerAlts: string[]; items: DItem[];
   status: "pending" | "saved" | "cancelled"; orderId?: string;
   excluded: { phrase: string; productId: string | null }[]; repeatOf?: string; inferred?: boolean;
+  retailerAsk?: string[]; terms?: "credit" | "cash" | "upi"; urgent?: boolean; phrasesUsed?: { phrase: string; meaning: string }[];
 }
-interface DPayment { key: string; kind: "payment"; retailerId: string | null; retailerPhrase: string; amount: number | null; mode: "cash" | "upi" | "cheque"; status: "pending" | "saved" | "cancelled"; allocation?: boolean; inferred?: boolean }
+interface DPayment { key: string; kind: "payment"; retailerId: string | null; retailerPhrase: string; amount: number | null; mode: "cash" | "upi" | "cheque"; status: "pending" | "saved" | "cancelled"; allocation?: boolean; inferred?: boolean; retailerAsk?: string[]; billId?: string }
 interface DAnswer { key: string; kind: "answer"; icon: string; title: string; text: string; speech?: string; href?: string; confused?: boolean }
 interface DVisit { key: string; kind: "visit"; retailerId: string | null; retailerPhrase: string; outcome: "no_order" | "follow_up" | "closed"; followUpDays: number | null; note: string; status: "pending" | "saved" | "cancelled" }
 interface DDelivery { key: string; kind: "delivery"; retailerId: string | null; retailerPhrase: string; orderId: string | null; cash: number | null; mode: "cash" | "upi" | "cheque"; failed: boolean; status: "pending" | "saved" | "cancelled" }
@@ -40,7 +42,9 @@ const k = () => Math.random().toString(36).slice(2, 9);
 const ctxOf = (st: ReturnType<typeof useStore.getState>): Ctx => ({
   products: st.products, retailers: st.retailers, orders: st.orders, payments: st.payments, openings: st.openings,
   stockMoves: st.stockMoves, learned: st.learned, users: st.users,
+  rates: st.rates, units: activeAliases(st.learned, st.currentUserId).units,
 });
+const ORDINALS: Record<string, number> = { pehla: 0, pahla: 0, first: 0, ek: 0, "1": 0, pehle: 0, doosra: 1, dusra: 1, second: 1, do: 1, "2": 1, teesra: 2, tisra: 2, third: 2, teen: 2, "3": 2, chautha: 3, fourth: 3, char: 3, "4": 3 };
 
 const EXAMPLES = [
   "Sharma ji ko 10 peti Parle-G aur 5 carton Maggi",
@@ -72,6 +76,8 @@ export default function OrderPage() {
   const [phase, setPhase] = useState<"idle" | "speaking" | "confirm">("idle");
   const [picker, setPicker] = useState<null | { type: "product"; dkey: string; ikey?: string } | { type: "retailer"; dkey: string }>(null);
   const handleRef = useRef<(t: string) => void>(() => {});
+  const chooseProductRef = useRef<(dkey: string, ikey: string | undefined, id: string) => void>(() => {});
+  const chooseRetailerRef = useRef<(dkey: string, id: string) => void>(() => {});
   const engineRef = useRef<"browser" | "cloud" | "local" | "typed">("typed");
 
   // Shared business memory: team-approved terms + this user's own pending ones
@@ -90,15 +96,20 @@ export default function OrderPage() {
           const rid = c.retailer.retailerId;
           const rep = c.repeat ? repeatItems(rid, ctxOf(st)) : null;
           const plans = rep ? rep.items : planItems(c.items, rid, ctxOf(st), st.currentUserId);
+          const pr = c.retailerInferred ? { retailerId: rid } : planRetailer(c.retailer.match, c.retailer.phrase);
           return {
             key: k(), kind: "order", status: "pending",
-            retailerId: rid, retailerPhrase: c.retailer.phrase, retailerSource: c.retailer.match.source, retailerAlts: c.retailer.match.alternatives,
-            items: plans.map((i) => ({ key: k(), phrase: i.phrase, productId: i.productId, qty: i.qty, source: i.source, confidence: i.confidence, alternatives: i.alternatives, reasons: i.reasons, ask: i.ask })),
+            retailerId: pr.retailerId, retailerAsk: pr.ask, retailerPhrase: c.retailer.phrase, retailerSource: c.retailer.match.source, retailerAlts: c.retailer.match.alternatives,
+            terms: c.terms, urgent: c.urgent,
+            phrasesUsed: c.phrasesUsed?.map((p) => ({ ...p, phrase: st.learned.find((l) => l.kind === "phrase" && l.phrase === p.phrase)?.spoken ?? p.phrase })),
+            items: plans.map((i) => ({ key: k(), phrase: i.phrase, productId: i.productId, qty: i.qty, source: i.source, confidence: i.confidence, alternatives: i.alternatives, reasons: i.reasons, ask: i.ask, price: i.price })),
             excluded: c.excluded, repeatOf: rep?.from?.invoiceNo, inferred: c.retailerInferred,
           };
         }
-        case "payment":
-          return { key: k(), kind: "payment", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, amount: c.amount, mode: c.mode, allocation: c.allocation === "oldest", inferred: c.retailerInferred };
+        case "payment": {
+          const pr = c.retailerInferred ? { retailerId: c.retailer.retailerId } : planRetailer(c.retailer.match, c.retailer.phrase);
+          return { key: k(), kind: "payment", status: "pending", retailerId: pr.retailerId, retailerAsk: pr.ask, retailerPhrase: c.retailer.phrase, amount: c.amount, mode: c.mode, allocation: c.allocation === "oldest", inferred: c.retailerInferred };
+        }
         case "dues": {
           const r = c.retailer?.retailerId ? st.retailers.find((x) => x.id === c.retailer!.retailerId)! : null;
           return { key: k(), kind: "answer", icon: "book", title: r ? (lang === "hi" ? r.nameHi : r.name) : t("totalDues"), text: duesReply(r, ctx, lang), speech: duesReply(r, ctx, sl), href: "/dues" };
@@ -130,8 +141,14 @@ export default function OrderPage() {
     for (const d of ds) {
       if (d.kind === "answer") parts.push(d.speech ?? d.text);
       if (d.kind === "order" && d.status === "pending") {
-        if (!d.retailerId) parts.push(sl === "hi" ? "कौनसी दुकान?" : "Which shop?");
-        const ok = d.items.filter((i) => i.productId).map((i) => ({ productId: i.productId!, qty: i.qty, price: pm[i.productId!].price, gst: pm[i.productId!].gst, p: pm[i.productId!] }));
+        if (!d.retailerId) {
+          const opts = (d.retailerAsk ?? []).slice(0, 3).map((id) => (sl === "hi" ? rm[id]?.nameHi : rm[id]?.name)).filter(Boolean);
+          parts.push(opts.length ? `${sl === "hi" ? "कौनसी दुकान" : "Which shop"} — ${opts.join(sl === "hi" ? " या " : " or ")}?` : sl === "hi" ? "कौनसी दुकान?" : "Which shop?");
+        }
+        if (d.terms === "credit") parts.push(sl === "hi" ? "उधार खाते में।" : "On credit.");
+        if (d.terms === "cash") parts.push(sl === "hi" ? "नकद सौदा, पेमेंट अभी जमा होगा।" : "Cash sale, payment recorded now.");
+        if (d.urgent) parts.push(sl === "hi" ? "जल्दी डिलीवरी।" : "Urgent delivery.");
+        const ok = d.items.filter((i) => i.productId).map((i) => ({ productId: i.productId!, qty: i.qty, price: i.price ?? pm[i.productId!].price, gst: pm[i.productId!].gst, p: pm[i.productId!] }));
         if (ok.length) parts.push(orderReadback(d.retailerId ? rm[d.retailerId] : undefined, ok, sl));
         for (const i of d.items.filter((x) => !x.productId)) {
           const opts = (i.ask ?? []).slice(0, 3).map((id) => (sl === "hi" ? pm[id]?.nameHi : pm[id]?.name)).filter(Boolean);
@@ -181,9 +198,9 @@ export default function OrderPage() {
     const next = drafts.map((d): Draft => {
       if (d.kind === "order" && d.status === "pending") {
         if (!d.retailerId || !d.items.length || d.items.some((i) => !i.productId)) { blocked = true; return d; }
-        const items = d.items.map((i) => ({ productId: i.productId!, qty: i.qty, price: pm[i.productId!].price, gst: pm[i.productId!].gst }));
+        const items = d.items.map((i) => ({ productId: i.productId!, qty: i.qty, price: i.price ?? pm[i.productId!].price, gst: pm[i.productId!].gst }));
         if (!can(st.users.find((u) => u.id === st.currentUserId)?.role, "order")) { blocked = true; return d; }
-        const o = st.createOrder(d.retailerId, items, "voice", transcript, startedAt.current ? Date.now() - startedAt.current : undefined);
+        const o = st.createOrder(d.retailerId, items, "voice", transcript, startedAt.current ? Date.now() - startedAt.current : undefined, { terms: d.terms, urgent: d.urgent });
         return { ...d, status: "saved", orderId: o.id };
       }
       if (d.kind === "visit" && d.status === "pending") {
@@ -194,12 +211,12 @@ export default function OrderPage() {
       if (d.kind === "delivery" && d.status === "pending") {
         if (!d.retailerId) { blocked = true; return d; }
         if (d.orderId) st.setDelivery(d.orderId, { status: d.failed ? "failed" : "delivered", cashCollected: d.cash ?? undefined });
-        if (d.cash && !d.failed) st.addPayment(d.retailerId, d.cash, d.mode, "delivery", d.orderId ? st.orders.find((o) => o.id === d.orderId)?.invoiceNo : undefined);
+        if (d.cash && !d.failed) st.addPayment(d.retailerId, d.cash, d.mode, "delivery", d.orderId ? st.orders.find((o) => o.id === d.orderId)?.invoiceNo : undefined, d.orderId ?? undefined);
         return { ...d, status: "saved" };
       }
       if (d.kind === "payment" && d.status === "pending") {
         if (!d.retailerId || !d.amount) { blocked = true; return d; }
-        st.addPayment(d.retailerId, d.amount, d.mode, "voice");
+        st.addPayment(d.retailerId, d.amount, d.mode, "voice", d.billId ? st.orders.find((o) => o.id === d.billId)?.invoiceNo : undefined, d.billId);
         return { ...d, status: "saved" };
       }
       return d;
@@ -234,9 +251,39 @@ export default function OrderPage() {
   }, [sl]);
 
   // ---------- main entry: any text from mic, chips or keyboard ----------
+  /** "Lifebuoy" / "doosra" / "Gupta Kirana" in reply to Khatu's question */
+  const answerQuestion = useCallback((txt: string): boolean => {
+    const roman = romanize(txt);
+    const words = roman.split(" ");
+    const ord = words.map((w) => ORDINALS[w]).find((n) => n !== undefined);
+    for (const d of drafts) {
+      if (d.kind === "order" && d.status === "pending") {
+        const it = d.items.find((i) => !i.productId && i.ask?.length);
+        if (it) {
+          const m = matcher.matchProduct(txt);
+          const pick = ord !== undefined && words.length <= 3 ? it.ask![ord] : [m.id, ...m.alternatives].find((id) => id && it.ask!.includes(id) && (id === m.id ? m.confidence >= 0.5 : false));
+          if (pick) { chooseProductRef.current(d.key, it.key, pick); return true; }
+        }
+      }
+      if ((d.kind === "order" || d.kind === "payment") && d.status === "pending" && !d.retailerId && d.retailerAsk?.length) {
+        const m = matcher.matchRetailer(txt);
+        const pick = ord !== undefined && words.length <= 3 ? d.retailerAsk[ord] : m.id && d.retailerAsk.includes(m.id) && m.confidence >= 0.5 ? m.id : null;
+        if (pick) { chooseRetailerRef.current(d.key, pick); return true; }
+      }
+    }
+    return false;
+  }, [drafts, matcher]);
+
   const handleText = useCallback((raw: string) => {
     const txt = raw.trim();
     if (!txt) return;
+    const openQuestion = drafts.some((d) => (d.kind === "order" && d.status === "pending" && (d.items.some((i) => !i.productId && i.ask?.length) || (!d.retailerId && d.retailerAsk?.length))) || (d.kind === "payment" && d.status === "pending" && !d.retailerId && d.retailerAsk?.length));
+    if (openQuestion && txt.split(" ").length <= 4 && answerQuestion(txt)) {
+      setPhase("idle");
+      const sl2 = useStore.getState().replyLang;
+      if (useStore.getState().autoSpeak) speak(sl2 === "hi" ? "ठीक है। पक्का करूँ?" : "Got it. Shall I confirm?", sl2).then(() => listenForConfirm());
+      return;
+    }
     if (phase === "confirm" || (pendingCount > 0 && yesNo(txt) && txt.split(" ").length <= 4)) {
       const yn = yesNo(txt);
       if (yn === "yes") { setPhase("idle"); confirmAll(); return; }
@@ -250,7 +297,7 @@ export default function OrderPage() {
     logId.current = useStore.getState().logVoice(txt, commands.map((c) => c.kind), engineRef.current);
     engineRef.current = "typed";
     speakAndMaybeConfirm(ds);
-  }, [phase, pendingCount, matcher, toDrafts, speakAndMaybeConfirm, confirmAll, cancelAll]);
+  }, [phase, pendingCount, matcher, toDrafts, speakAndMaybeConfirm, confirmAll, cancelAll, drafts, answerQuestion, listenForConfirm]);
 
   useEffect(() => { handleRef.current = handleText; }, [handleText]);
   useEffect(() => {
@@ -324,14 +371,18 @@ export default function OrderPage() {
     }
     update(dkey, (x) => x.kind === "order" ? {
       ...x,
-      items: x.items.map((i) => (i.key !== ikey ? i : learnIt
+      items: x.items.map((i): DItem => (i.key !== ikey ? i : learnIt
         ? { ...i, productId: id, source: "learned", confidence: 1, justLearned: true, ask: undefined, reasons: [{ tone: "ok", text: { hi: `आपने सिखाया: “${i.phrase}” = ${productById[id]?.nameHi}`, en: `You taught: “${i.phrase}” = ${productById[id]?.name}` } }] }
-        : { ...i, productId: id, ask: undefined })),
+        : { ...i, productId: id, ask: undefined })).map((i): DItem => {
+        if (i.key !== ikey || !x.retailerId) return i;
+        const rate = useStore.getState().rates.find((rr) => rr.retailerId === x.retailerId && rr.productId === id && rr.status === "approved");
+        return { ...i, price: rate?.price };
+      }),
     } : x);
   };
-  const pickRetailer = (id: string) => {
-    if (!picker) return;
-    const d = drafts.find((x) => x.key === picker.dkey);
+  const pickRetailer = (id: string) => { if (picker) chooseRetailer(picker.dkey, id); };
+  const chooseRetailer = (dkey: string, id: string) => {
+    const d = drafts.find((x) => x.key === dkey);
     if (!d || d.kind === "answer") return;
     const learnIt = !!d.retailerPhrase && d.retailerId !== id;
     if (learnIt) {
@@ -339,13 +390,23 @@ export default function OrderPage() {
       if (logId.current) s.markCorrected(logId.current);
       toast(<span>🧠 {lang === "hi" ? "सीख लिया" : "Learned"}: “{d.retailerPhrase}” → {retailerById[id].name}</span>, "learn");
     }
-    update(picker.dkey, (x) => {
+    update(dkey, (x) => {
       if (x.kind === "answer") return x;
-      if (x.kind === "order") return { ...x, retailerId: id, retailerSource: learnIt ? "learned" : x.retailerSource };
+      if (x.kind === "order") {
+        // re-plan items against this shop (rates, habits) now that we know who it is
+        const st = useStore.getState();
+        const items = x.items.map((i) => {
+          const rate = i.productId ? st.rates.find((rr) => rr.retailerId === id && rr.productId === i.productId && rr.status === "approved") : undefined;
+          return rate ? { ...i, price: rate.price } : { ...i, price: undefined };
+        });
+        return { ...x, retailerId: id, retailerAsk: undefined, items, retailerSource: learnIt ? "learned" : x.retailerSource };
+      }
       if (x.kind === "delivery") return { ...x, retailerId: id, orderId: pendingOrderFor(id) };
+      if (x.kind === "payment") return { ...x, retailerId: id, retailerAsk: undefined, billId: undefined };
       return { ...x, retailerId: id };
     });
   };
+  useEffect(() => { chooseProductRef.current = chooseProduct; chooseRetailerRef.current = chooseRetailer; });
 
   const pickerDraft = picker ? drafts.find((d) => d.key === picker.dkey) : undefined;
   const pickerItem = picker?.type === "product" && picker.ikey && pickerDraft?.kind === "order" ? pickerDraft.items.find((i) => i.key === picker.ikey) : undefined;
@@ -460,7 +521,7 @@ export default function OrderPage() {
               </div>
             </Card>
           );
-        if (d.kind === "payment") return <PaymentCard key={d.key} d={d} update={update} onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })} />;
+        if (d.kind === "payment") return <PaymentCard key={d.key} d={d} update={update} onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })} onChooseRetailer={(id) => chooseRetailer(d.key, id)} />;
         if (d.kind === "visit" || d.kind === "delivery") return <FieldCard key={d.key} d={d} update={update} onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })} />;
         return (
           <OrderCard
@@ -470,6 +531,7 @@ export default function OrderPage() {
             onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })}
             onPickProduct={(ikey) => setPicker({ type: "product", dkey: d.key, ikey })}
             onChoose={(ikey, id) => chooseProduct(d.key, ikey, id)}
+            onChooseRetailer={(id) => chooseRetailer(d.key, id)}
           />
         );
       })}
@@ -533,7 +595,8 @@ function Understood({ drafts }: { drafts: Draft[] }) {
   const orders = drafts.filter((d): d is DOrder => d.kind === "order");
   const pays = drafts.filter((d) => d.kind === "payment").length;
   const excl = orders.reduce((n, o) => n + o.excluded.length, 0);
-  const asks = orders.reduce((n, o) => n + o.items.filter((i) => !i.productId).length, 0);
+  const asks = orders.reduce((n, o) => n + o.items.filter((i) => !i.productId).length + (o.retailerId ? 0 : 1), 0)
+    + drafts.filter((d) => d.kind === "payment" && d.status === "pending" && !d.retailerId).length;
   const field = drafts.filter((d) => d.kind === "visit" || d.kind === "delivery").length;
   const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
   const bits = [
@@ -556,14 +619,74 @@ function Understood({ drafts }: { drafts: Draft[] }) {
   );
 }
 
-function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose }: {
-  d: DOrder; update: (key: string, fn: (d: Draft) => Draft) => void; onPickRetailer: () => void; onPickProduct: (ikey?: string) => void; onChoose: (ikey: string, id: string) => void;
+/** "Which shop?" — tap (or say) one */
+function ShopChips({ ask, onChoose }: { ask?: string[]; onChoose: (id: string) => void }) {
+  const { lang } = useT();
+  const { retailerById } = useMaps();
+  if (!ask?.length) return null;
+  return (
+    <div className="mt-1 mb-2">
+      <p className="text-xs font-semibold text-saffron">{lang === "hi" ? "कौनसी दुकान? दबाइए या बोलिए" : "Which shop? Tap or say it"}</p>
+      <div className="mt-1 flex flex-wrap gap-1.5">
+        {ask.map((id) => retailerById[id] && (
+          <button key={id} onClick={() => onChoose(id)} className="min-h-10 rounded-full border border-marigold/50 bg-marigold-2 px-3 py-1 text-sm font-semibold text-saffron">
+            {lang === "hi" ? retailerById[id].nameHi : retailerById[id].name}
+            <span className="ml-1 text-xs font-normal opacity-70">{retailerById[id].area}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Tap a line's price to change it for this bill, or save it as the shop's agreed rate. */
+function PriceEdit({ d, i, update }: { d: DOrder; i: DItem; update: (key: string, fn: (d: Draft) => Draft) => void }) {
+  const { lang } = useT();
+  const s = useStore();
+  const me = useCurrentUser();
+  const { productById, retailerById } = useMaps();
+  const [open, setOpen] = useState(false);
+  const [val, setVal] = useState("");
+  const p = i.productId ? productById[i.productId] : undefined;
+  if (!p) return null;
+  const price = i.price ?? p.price;
+  const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
+  const apply = (remember: boolean) => {
+    const n = Number(val);
+    if (!n || n <= 0) return;
+    update(d.key, (x) => (x.kind === "order" ? { ...x, items: x.items.map((y) => (y.key === i.key ? { ...y, price: n } : y)) } : x));
+    if (remember && d.retailerId) {
+      const rate = s.setRate(d.retailerId, p.id, n);
+      toast(rate.status === "approved"
+        ? L(`${retailerById[d.retailerId]?.nameHi} का रेट ₹${n} याद रखा`, `Saved ₹${n} as ${retailerById[d.retailerId]?.name}'s rate`)
+        : L("रेट मालिक की मंज़ूरी के लिए भेजा", "Rate sent to the owner for approval"), "learn");
+    }
+    setOpen(false); setVal("");
+  };
+  if (!open)
+    return (
+      <button disabled={d.status !== "pending"} onClick={() => { setOpen(true); setVal(String(price)); }} className={`text-xs underline decoration-dotted ${i.price && i.price !== p.price ? "font-semibold text-indigo" : "text-ink-3"}`}>
+        {inr(price)}/{p.unit}{i.price && i.price !== p.price ? ` (${L("कैटलॉग", "list")} ${inr(p.price)})` : ""}
+      </button>
+    );
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1.5">
+      <input autoFocus value={val} onChange={(e) => setVal(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="h-9 w-24 rounded-lg border border-line bg-paper px-2 font-bold num outline-none focus:border-marigold" aria-label="Price" />
+      <button onClick={() => apply(false)} className="min-h-9 rounded-lg border border-line px-2 text-xs font-semibold">{L("सिर्फ़ इस बिल", "This bill only")}</button>
+      {d.retailerId && <button onClick={() => apply(true)} className="min-h-9 rounded-lg bg-indigo px-2 text-xs font-semibold text-white">{me?.role === "owner" ? L("इस दुकान का रेट", "Shop's agreed rate") : L("रेट मंज़ूरी को भेजें", "Propose as shop rate")}</button>}
+      <button onClick={() => setOpen(false)} className="min-h-9 px-1 text-xs text-ink-3">✕</button>
+    </span>
+  );
+}
+
+function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChooseRetailer }: {
+  d: DOrder; update: (key: string, fn: (d: Draft) => Draft) => void; onPickRetailer: () => void; onPickProduct: (ikey?: string) => void; onChoose: (ikey: string, id: string) => void; onChooseRetailer: (id: string) => void;
 }) {
   const { t, lang } = useT();
   const s = useStore();
   const { productById, retailerById } = useMaps();
   const r = d.retailerId ? retailerById[d.retailerId] : undefined;
-  const items = d.items.filter((i) => i.productId).map((i) => ({ productId: i.productId!, qty: i.qty, price: productById[i.productId!].price, gst: productById[i.productId!].gst }));
+  const items = d.items.filter((i) => i.productId).map((i) => ({ productId: i.productId!, qty: i.qty, price: i.price ?? productById[i.productId!].price, gst: productById[i.productId!].gst }));
   const tot = orderTotals({ items });
   const saved = d.status === "saved";
   const order = d.orderId ? s.orders.find((o) => o.id === d.orderId) : undefined;
@@ -573,7 +696,7 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose }: {
   return (
     <Card className={`rise ${d.status === "cancelled" ? "opacity-50" : ""} ${saved ? "border-leaf/40" : ""}`}>
       <div className="mb-3 flex items-start justify-between gap-2">
-        <button disabled={d.status !== "pending"} onClick={onPickRetailer} className={`min-w-0 rounded-xl px-2 py-1 text-left -ml-2 ${!r ? "bg-khata-2" : "hover:bg-paper"}`}>
+        <button disabled={d.status !== "pending"} onClick={onPickRetailer} className={`min-h-10 min-w-0 rounded-xl px-2 py-1 text-left -ml-2 ${!r ? "bg-khata-2" : "hover:bg-paper"}`}>
           <span className="block text-xs font-semibold text-ink-3">{saved ? `✓ ${t("orderSaved")} · ${order?.invoiceNo ?? ""}` : t("newOrder")}</span>
           <span className="flex items-center gap-2 text-lg font-bold">
             {r ? (lang === "hi" ? r.nameHi : r.name) : <span className="text-khata">{t("unknownRetailer")}</span>}
@@ -582,9 +705,19 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose }: {
           {d.retailerPhrase && <span className="block text-xs text-ink-3">{t("heard")}: “{d.retailerPhrase}” {d.retailerSource === "learned" && "🧠"}</span>}
           {d.inferred && <span className="block text-xs text-indigo">{lang === "hi" ? "पिछली बात से दुकान ली" : "Shop taken from the earlier sentence"}</span>}
           {d.repeatOf && <span className="block text-xs text-indigo">{lang === "hi" ? `पिछला बिल ${d.repeatOf} दोहराया` : `Repeating ${d.repeatOf}`}</span>}
+          {(d.terms || d.urgent) && (
+            <span className="mt-1 flex flex-wrap gap-1">
+              {d.terms === "credit" && <Badge tone="neutral">📒 {lang === "hi" ? "उधार" : "On credit"}</Badge>}
+              {d.terms === "cash" && <Badge tone="ok">₹ {lang === "hi" ? "नकद सौदा" : "Cash sale"}</Badge>}
+              {d.terms === "upi" && <Badge tone="warn">UPI</Badge>}
+              {d.urgent && <Badge tone="bad">⚡ {lang === "hi" ? "जल्दी" : "Urgent"}</Badge>}
+            </span>
+          )}
         </button>
         {d.status === "cancelled" && <Badge tone="bad">{t("cancel")}</Badge>}
       </div>
+      {d.status === "pending" && !d.retailerId && <ShopChips ask={d.retailerAsk} onChoose={onChooseRetailer} />}
+      {d.status === "pending" && termReasons(d).length > 0 && <div className="mb-2 space-y-0.5">{termReasons(d).map((x, n) => <ReasonLine key={n} r={x} />)}</div>}
 
       <ul className="divide-y divide-line">
         {d.items.map((i) => {
@@ -598,9 +731,10 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose }: {
                   <SourceBadge source={i.source} confidence={i.confidence} justLearned={i.justLearned} />
                 </span>
                 <span className="block truncate text-xs text-ink-3">
-                  {i.phrase && <>“{i.phrase}” · </>}{p ? `${inr(p.price)}/${p.unit} · GST ${p.gst}%` : lang === "hi" ? "दबाकर चुनिए" : "tap to choose"}
+                  {i.phrase && <>“{i.phrase}” · </>}{p ? `GST ${p.gst}%` : lang === "hi" ? "दबाकर चुनिए" : "tap to choose"}
                 </span>
               </button>
+              {p && <PriceEdit d={d} i={i} update={update} />}
               {d.status === "pending" && !p && i.ask && i.ask.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {i.ask.map((id) => productById[id] && (
@@ -623,7 +757,7 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose }: {
               ) : (
                 <span className="font-semibold num">{i.qty} {p?.unit}</span>
               )}
-              <span className="w-20 text-right text-sm font-semibold num">{p ? inr(lineTotals({ productId: p.id, qty: i.qty, price: p.price, gst: p.gst }).total) : "—"}</span>
+              <span className="w-20 text-right text-sm font-semibold num">{p ? inr(lineTotals({ productId: p.id, qty: i.qty, price: i.price ?? p.price, gst: p.gst }).total) : "—"}</span>
             </li>
           );
         })}
@@ -666,7 +800,7 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose }: {
   );
 }
 
-function PaymentCard({ d, update, onPickRetailer }: { d: DPayment; update: (key: string, fn: (d: Draft) => Draft) => void; onPickRetailer: () => void }) {
+function PaymentCard({ d, update, onPickRetailer, onChooseRetailer }: { d: DPayment; update: (key: string, fn: (d: Draft) => Draft) => void; onPickRetailer: () => void; onChooseRetailer: (id: string) => void }) {
   const { t, lang } = useT();
   const s = useStore();
   const { retailerById } = useMaps();
@@ -683,6 +817,7 @@ function PaymentCard({ d, update, onPickRetailer }: { d: DPayment; update: (key:
             {r ? (lang === "hi" ? r.nameHi : r.name) : t("unknownRetailer")}
           </button>
           {d.retailerPhrase && <p className="text-xs text-ink-3">{t("heard")}: “{d.retailerPhrase}”</p>}
+          {d.status === "pending" && !d.retailerId && <ShopChips ask={d.retailerAsk} onChoose={onChooseRetailer} />}
           <div className="mt-2 flex items-center gap-2">
             <span className="text-2xl font-extrabold text-leaf">₹</span>
             <input
@@ -703,9 +838,22 @@ function PaymentCard({ d, update, onPickRetailer }: { d: DPayment; update: (key:
           </div>
           {d.status === "pending" && (
             <div className="mt-2 space-y-0.5">
-              {planPayment(d.retailerId, d.amount, d.mode, ctxOf(s), d.inferred).reasons.map((x, n) => <ReasonLine key={n} r={x} />)}
+              {planPayment(d.retailerId, d.amount, d.mode, ctxOf(s), d.inferred, d.billId).reasons.map((x, n) => <ReasonLine key={n} r={x} />)}
             </div>
           )}
+          {d.status === "pending" && d.retailerId && (() => {
+            const open = openBills(d.retailerId, s.orders, s.payments, s.openings).bills.filter((b) => b.due > 0.009 && !b.id.startsWith("opening"));
+            if (!open.length) return null;
+            return (
+              <label className="mt-2 block text-xs">
+                <span className="font-semibold text-ink-3">{lang === "hi" ? "किस बिल का पेमेंट?" : "Which bill is this for?"}</span>
+                <select value={d.billId ?? ""} onChange={(e) => set({ billId: e.target.value || undefined })} className="mt-1 h-10 w-full rounded-lg border border-line bg-paper px-2 text-sm">
+                  <option value="">{lang === "hi" ? "अपने-आप: सबसे पुराने बिल पहले" : "Automatic: oldest bills first"}</option>
+                  {open.slice(-12).reverse().map((b) => <option key={b.id} value={b.id}>{b.label} · {inr(b.due)} {lang === "hi" ? "बाकी" : "due"}</option>)}
+                </select>
+              </label>
+            );
+          })()}
           {r && <p className="mt-2 text-sm text-ink-2">{t("balance")}: <b className="num">{inr(bal)}</b>{d.status === "pending" && d.amount ? <> → <b className="num text-leaf">{inr(bal - d.amount)}</b></> : null}</p>}
         </div>
       </div>

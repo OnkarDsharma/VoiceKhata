@@ -17,6 +17,10 @@ interface Entry { id: string; k: string }
 export interface Matcher {
   matchProduct(phrase: string): MatchResult;
   matchRetailer(phrase: string): MatchResult;
+  /** learned local unit words ("bandal") */
+  extraUnits: Set<string>;
+  /** learned business expressions ("khata mein daal do" → credit) */
+  phrases: { key: string; meaning: string }[];
 }
 
 const STRIP_RETAILER = new Set(["ji", "bhai", "sahab", "saab", "sir", "bhaiya", "wale", "wala", "ke", "ka", "ki", "yahan", "dukan"]);
@@ -46,7 +50,7 @@ export function aliasKey(phrase: string) {
 export function createMatcher(
   products: Product[],
   retailers: Retailer[],
-  learned: { product: Record<string, string>; retailer: Record<string, string> },
+  learned: { product: Record<string, string>; retailer: Record<string, string>; units?: { key: string }[]; phrases?: { key: string; meaning: string }[] },
 ): Matcher {
   const pEntries: Entry[] = products.flatMap((p) =>
     [p.name, `${p.brand} ${p.name}`, romanize(p.nameHi), ...p.aliases].map((s) => ({ id: p.id, k: phonetic(s) })),
@@ -88,5 +92,7 @@ export function createMatcher(
   return {
     matchProduct: (phrase) => run(phrase, pIndex, learnedP),
     matchRetailer: (phrase) => run(phrase, rIndex, learnedR, STRIP_RETAILER),
+    extraUnits: new Set((learned.units ?? []).map((u) => u.key)),
+    phrases: learned.phrases ?? [],
   };
 }

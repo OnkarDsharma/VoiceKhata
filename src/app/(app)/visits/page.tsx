@@ -40,18 +40,18 @@ export default function VisitsPage() {
           <h1 className="text-2xl font-extrabold">{L("आज की बीट", "Today's beat")}</h1>
           <p className="text-sm text-ink-3">{me?.name} · {data.visitedToday.size} {L("दुकानें हो गईं", "shops covered")}</p>
         </div>
-        <Link href="/order" className="flex items-center gap-1 rounded-full bg-marigold px-3 py-1.5 text-sm font-bold text-white"><Icon name="mic" className="h-4 w-4" />{L("बोलकर लिखें", "Log by voice")}</Link>
+        <Link href="/order" className="min-h-10 flex items-center gap-1 rounded-full bg-marigold px-3 py-1.5 text-sm font-bold text-white"><Icon name="mic" className="h-4 w-4" />{L("बोलकर लिखें", "Log by voice")}</Link>
       </div>
       <p className="rounded-xl bg-marigold-2 px-3 py-2 text-sm text-saffron">🎤 “Gupta ki dukan band thi” · “Verma ke yahan visit kiya, kal order denge”</p>
 
       {data.followUps.length > 0 && (
         <section>
           <h2 className="mb-1.5 text-xs font-bold uppercase tracking-wide text-ink-3">{L("आज फिर जाना है", "Follow-ups due")}</h2>
-          <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
+          <ul className="grid overflow-hidden rounded-2xl bg-card ring-1 ring-line lg:grid-cols-2 [&>li]:border-b [&>li]:border-line lg:[&>li:nth-child(odd)]:border-r">
             {data.followUps.map((v) => {
               const r = s.retailers.find((x) => x.id === v.retailerId);
               return r && (
-                <li key={v.id}><button onClick={() => setOpen(r.id)} className="w-full rounded-2xl border border-marigold/40 bg-card p-3 text-left"><b>{lang === "hi" ? r.nameHi : r.name}</b><span className="block text-xs text-ink-3">“{v.note}”</span></button></li>
+                <li key={v.id}><button onClick={() => setOpen(r.id)} className="min-h-14 w-full px-4 py-3 text-left hover:bg-paper/60"><b>{lang === "hi" ? r.nameHi : r.name}</b><span className="block text-xs text-ink-3">“{v.note}”</span></button></li>
               );
             })}
           </ul>
@@ -60,12 +60,12 @@ export default function VisitsPage() {
 
       <section>
         <h2 className="mb-1.5 text-xs font-bold uppercase tracking-wide text-ink-3">{L("बाकी दुकानें — सबसे पुरानी पहले", "Still to visit — longest gap first")}</h2>
-        <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
+        <ul className="grid overflow-hidden rounded-2xl bg-card ring-1 ring-line lg:grid-cols-2 [&>li]:border-b [&>li]:border-line lg:[&>li:nth-child(odd)]:border-r">
           {data.beat.map(({ r, last, bal }) => {
             const d = daysSince(last, now);
             return (
               <li key={r.id}>
-                <button onClick={() => setOpen(r.id)} className="flex w-full items-center gap-3 rounded-2xl border border-line bg-card p-3 text-left">
+                <button onClick={() => setOpen(r.id)} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left hover:bg-paper/60">
                   <span className="min-w-0 flex-1">
                     <b className="block truncate">{lang === "hi" ? r.nameHi : r.name}</b>
                     <span className="text-xs text-ink-3">{r.area} · {d == null ? L("कभी नहीं", "never") : `${d} ${L("दिन पहले", "days ago")}`}</span>

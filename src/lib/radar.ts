@@ -1,8 +1,8 @@
 // Khatu's Exception Radar: continuously cross-checks orders, deliveries,
 // payments and stock, and surfaces only what needs a human decision.
 
-import { DAY, daysSince, inr, live, orderTotals, retailerLedger, startOfDay, stockLevels } from "./domain";
-import type { Opening, Order, Payment, Product, Retailer, StockMove, User } from "./types";
+import { DAY, daysSince, inr, live, openBills, orderTotals, retailerLedger, startOfDay, stockLevels } from "./domain";
+import type { LearnedAlias, Opening, Order, Payment, Product, Retailer, ShopRate, StockMove, User } from "./types";
 
 export interface Exception {
   id: string;
@@ -16,7 +16,7 @@ export interface Exception {
 
 interface RadarInput {
   products: Product[]; retailers: Retailer[]; orders: Order[]; payments: Payment[]; openings: Opening[];
-  stockMoves: StockMove[]; users: User[]; now?: number;
+  stockMoves: StockMove[]; users: User[]; learned?: LearnedAlias[]; rates?: ShopRate[]; now?: number;
 }
 
 export function radar(s: RadarInput): Exception[] {
@@ -114,6 +114,41 @@ export function radar(s: RadarInput): Exception[] {
     id: "overdue", severity: "medium", icon: "book", href: "/dues",
     title: { hi: "30 दिन से ज़्यादा पुराना उधार", en: "Dues older than 30 days" },
     detail: { hi: `${stuck.length} दुकानें · ${stuck.slice(0, 2).map((x) => `${x.r.nameHi} ${inr(x.l.balance)}`).join(", ")}`, en: `${stuck.length} shop${stuck.length > 1 ? "s" : ""} · ${stuck.slice(0, 2).map((x) => `${x.r.name} ${inr(x.l.balance)}`).join(", ")}` },
+  });
+
+  // 9. Urgent bills still sitting in the godown
+  const urgent = orders.filter((o) => o.urgent && ["pending", "failed", undefined].includes(o.delivery?.status) && now - o.createdAt > 4 * 3_600_000);
+  if (urgent.length) out.push({
+    id: "urgent", severity: "high", icon: "truck", href: "/deliveries",
+    title: { hi: "जल्दी वाला ऑर्डर अटका", en: "Urgent order not dispatched" },
+    detail: { hi: urgent.map((o) => `${rn(o.retailerId)?.nameHi} (${o.invoiceNo}, ${Math.round((now - o.createdAt) / 3_600_000)} घंटे)`).join(", "), en: urgent.map((o) => `${rn(o.retailerId)?.name} (${o.invoiceNo}, ${Math.round((now - o.createdAt) / 3_600_000)} h)`).join(", ") },
+  });
+
+  // 10. Bills made by voice but never sent to the retailer
+  const unsent = orders.filter((o) => o.source === "voice" && !o.sharedAt && now - o.createdAt > 2 * 3_600_000 && now - o.createdAt < 3 * DAY);
+  if (unsent.length) out.push({
+    id: "unsent", severity: "medium", icon: "whatsapp", href: `/invoice#${unsent[0].id}`,
+    title: { hi: "बिल दुकानदार को नहीं भेजा", en: "Bill not sent to the retailer" },
+    detail: { hi: `${unsent.length} बिल WhatsApp पर नहीं गए — ${unsent.slice(0, 2).map((o) => `${rn(o.retailerId)?.nameHi} (${o.invoiceNo})`).join(", ")}`, en: `${unsent.length} bill${unsent.length > 1 ? "s" : ""} never shared — ${unsent.slice(0, 2).map((o) => `${rn(o.retailerId)?.name} (${o.invoiceNo})`).join(", ")}` },
+  });
+
+  // 11. Money received that isn't linked to any bill (more paid than billed)
+  for (const r of s.retailers) {
+    const { advance } = openBills(r.id, s.orders, s.payments, s.openings);
+    if (advance > 0) out.push({
+      id: `advance-${r.id}`, severity: "medium", icon: "rupee", href: "/dues",
+      title: { hi: "पेमेंट किसी बिल से नहीं जुड़ा", en: "Payment not linked to any bill" },
+      detail: { hi: `${r.nameHi}: ${inr(advance)} एडवांस — अगले बिल में लगाएँ या लौटाएँ`, en: `${r.name}: ${inr(advance)} received beyond all bills — keep as advance or refund` },
+    });
+  }
+
+  // 12. Things Khatu learned from the team that need the owner's OK
+  const pendingTerms = (s.learned ?? []).filter((l) => l.status === "pending").length;
+  const pendingRates = (s.rates ?? []).filter((x) => x.status === "pending").length;
+  if (pendingTerms + pendingRates) out.push({
+    id: "memory-review", severity: "medium", icon: "bulb", href: "/memory",
+    title: { hi: "Khatu की सीख — मंज़ूरी बाकी", en: "New things to approve" },
+    detail: { hi: `${pendingTerms ? `${pendingTerms} नए शब्द` : ""}${pendingTerms && pendingRates ? " · " : ""}${pendingRates ? `${pendingRates} दुकान रेट` : ""} टीम ने सिखाए`, en: `${pendingTerms ? `${pendingTerms} new term${pendingTerms > 1 ? "s" : ""}` : ""}${pendingTerms && pendingRates ? " · " : ""}${pendingRates ? `${pendingRates} shop rate${pendingRates > 1 ? "s" : ""}` : ""} proposed by the team` },
   });
 
   return out.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "high" ? -1 : 1));

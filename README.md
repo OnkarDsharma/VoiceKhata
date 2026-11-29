@@ -67,31 +67,36 @@ Speak several things at once and Khatu shows one review panel, **"Khatu ने �
 | Payment allocation | "purane udhaar mein laga dena" | *Applied oldest-first: VK/26-27/0002 ₹1,500* |
 | Repeat orders | "pichhli baar wala maal" | *Repeated from VK/26-27/0130 (3 days ago)* |
 | Mid-sentence corrections | "das nahi baarah peti" | quantity 12 |
+| Learned local units | "4 bandal Parle-G" | *Learned unit: 1 bandal = 12 packets → 1 carton* |
+| Shop's agreed rate | Parle-G for Gupta | *Gupta Kirana's agreed rate ₹205 (list ₹215) — approved by Rajesh* |
+| Business expressions | "khata mein daal do", "nakad sauda", "jaldi bhejna" | *On credit* · *Cash sale — paid now, linked to this bill* · *Urgent delivery* |
 
-**When unsure, Khatu asks instead of guessing.** For an unknown "laal wala sabun" it offers *Lux · Vim · Lifebuoy · Kurkure*. Pick one and it's learned. Before anything is saved, **Khatu's checks** verify: all products matched, stock available (after what's already booked), credit exposure, unusually large order, and duplicate-within-30-minutes.
+**When unsure, Khatu asks instead of guessing**, for products *and* shops. For an unknown "laal wala sabun" it offers *Lux · Vim · Lifebuoy · Kurkure*; for "Mahesh" it asks *Maheshwari Kirana or Jain Super Mart (owner Mahesh)?*. Answer by tapping a chip **or by voice** ("Lifebuoy", "doosra"), and the answer is learned. Tap any price to change it for this bill or save it as the shop's agreed rate. A payment can be linked to a specific bill (default: oldest first). Before anything is saved, **Khatu's checks** verify: all products matched, stock available (after what's already booked), credit exposure, unusually large order, and duplicate-within-30-minutes.
 
 ### 2. Shared Business Memory: "your business remembers"
 `/memory` holds what Khatu has learned about *this* distributor:
-- **Vocabulary** ("laal wala sabun" = Lifebuoy): who taught it, the sentence it came from, who approved it and when.
-- **Approval:** the owner's corrections apply to the whole team at once. A salesman's correction works on his own phone but **waits for owner approval** before it reaches everyone, so one slip can't corrupt the team's vocabulary.
+- **Vocabulary** ("laal wala sabun" = Lifebuoy): who taught it, the sentence it came from, who approved it and when. Shown as it was spoken.
+- **Local units** ("1 bandal = 12 packets", for any or one product), **business expressions** ("khata mein daal do" = credit, "nakad sauda" = cash sale, "jaldi bhejna" = urgent; add your own) and **shop rates** (negotiated prices, applied to bills automatically).
+- **Approval:** the owner's corrections apply to the whole team at once. A salesman's correction (or proposed shop rate) works on his own phone but **waits for owner approval** before it reaches everyone, so one slip can't corrupt the team's vocabulary or prices.
 - **Undo and history:** revoke any term; past bills are unchanged and removed terms stay visible in history.
 - **Shop habits** (derived from bills) and **pack sizes** (from the catalogue), which Khatu uses and explains.
 - Synced across phones with the rest of the data.
 
 ### 3. Exception Radar: the dashboard tells the owner what's wrong
 Instead of ten screens of numbers, **"आज ध्यान देना है"** (Needs your attention) surfaces only what needs a human:
-payment claimed but **not verified** · possible **duplicate bill** · **booked beyond stock** · **stock count mismatch** · deliveries **overdue > 24 h** · delivered **without proof** · **unusually large** order · dues **> 30 days**.
+payment claimed but **not verified** · possible **duplicate bill** · **urgent order not dispatched** · **booked beyond stock** · **stock count mismatch** · deliveries **overdue > 24 h** · delivered **without proof** · **unusually large** order · dues **> 30 days** · voice bill **never sent** to the retailer · payment **not linked to any bill** (advance) · team-taught terms and rates **awaiting approval**.
 One-tap actions (*Verified in bank*, *Cancel duplicate*) and the spoken morning briefing ends with *"आज 3 बातें ध्यान देने वाली हैं…"*.
 
 ### 4. Financial reliability
 - **Append-only books.** Amounts are never edited or deleted. A wrong bill is **cancelled** (kept, struck through, with reason) and a wrong payment is **reversed**. Balances are always *derived* from entries, never stored.
-- **Derived stock.** On hand = opening + append-only **stock moves**; a confirmed bill only **reserves** stock and it leaves the godown on **delivery** (deterministic move ids → no double deduction on retry or sync). Physical counts are recorded as adjustments, not overwrites.
+- **Derived stock with real stages.** confirm → *reserve* → **dispatch** (stock leaves the godown, "Dispatch all" for the van) → **deliver**. A failed delivery returns the stock. On hand = opening + append-only **stock moves**, with deterministic per-attempt ids, so retries and sync can't double-deduct and a re-dispatch deducts again. Physical counts are recorded as adjustments, not overwrites.
+- **Payments know their bill.** Delivery cash and cash sales link to their bill; other payments go oldest-first unless you pick a bill; anything beyond all bills shows as an advance.
 - **Payments are proven, not assumed.** Cash in hand and gateway callbacks are verified. A UPI or cheque payment someone only *said* was received stays **unverified** until the owner checks the bank (or a Razorpay webhook confirms it).
 - **Audit trail** (`/activity`): every bill, payment, delivery, count and memory change, with who, when and source (voice / manual / gateway / sync).
 - **Safe sync.** Client-generated unique ids make pushes idempotent (retries can't double-post; webhook payments use the gateway's payment id). Append-only collections merge by union, and status fields merge **monotonically** (cancelled, delivered and verified never revert), so two offline phones can't overwrite each other's money.
 
 ### 5. Measured accuracy, per field
-`npm run test:parser` runs a 51-utterance corpus across 12 categories (Hinglish, Devanagari, Hindi number words like *dhai / sadhe teen / sava*, negation, corrections, multi-intent, references, repeats, field work, learned vocabulary, filler speech). It reports **intent, shop, product, quantity, amount and exclusion accuracy separately**. Current result on these transcripts: 100% on all fields. This measures understanding of *clean text*; recognition errors from real speech in noisy shops have to be measured in the field (More → Pilot metrics tracks corrections per utterance).
+`npm run test:parser` runs a 55-utterance corpus across 13 categories (Hinglish, Devanagari, Hindi number words like *dhai / sadhe teen / sava*, negation, corrections, multi-intent, references, repeats, field work, learned vocabulary, filler speech). It reports **intent, shop, product, quantity, unit, amount, exclusion and expression accuracy separately**. Current result on these transcripts: 100% on all fields. This measures understanding of *clean text*; recognition errors from real speech in noisy shops have to be measured in the field (More → Pilot metrics tracks corrections per utterance).
 
 ## Phase 1: MVP for the pilot
 

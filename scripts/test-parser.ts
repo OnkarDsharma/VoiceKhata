@@ -4,11 +4,16 @@
 // quantities are wrong), so every field is scored separately: intent, shop,
 // product, quantity, amount, exclusion — and broken down by category.
 import { PRODUCTS, RETAILERS } from "../src/data/catalog";
-import { createMatcher } from "../src/lib/nlu/match";
+import { aliasKey, createMatcher } from "../src/lib/nlu/match";
 import { parse, yesNo, type Command } from "../src/lib/nlu/parse";
 
 // Business memory for this corpus (as if the owner had taught these once)
-const m = createMatcher(PRODUCTS, RETAILERS, { product: { "laal sabun": "lifebuoy", "pila packet": "maggi" }, retailer: {} });
+const m = createMatcher(PRODUCTS, RETAILERS, {
+  product: { "laal sabun": "lifebuoy", "pila packet": "maggi" },
+  retailer: {},
+  units: [{ key: "bandal" }],
+  phrases: [["khata mein daal do", "credit"], ["nakad sauda", "cash"], ["jaldi bhejna", "urgent"]].map(([k, meaning]) => ({ key: aliasKey(k), meaning })),
+});
 
 type Item = [productId: string, qty: number];
 interface Expect {
@@ -21,6 +26,9 @@ interface Expect {
   product?: string;      // stock query product
   repeat?: boolean;
   allocation?: boolean;
+  terms?: string;
+  urgent?: boolean;
+  unit?: string;         // unit word on the first item
 }
 
 const C: [string, Expect][] = [
@@ -85,12 +93,17 @@ const C: [string, Expect][] = [
   // ---- learned business vocabulary
   ["Gupta ko 2 box laal wala sabun", { cat: "memory", kinds: ["order"], retailer: "r02", items: [["lifebuoy", 2]] }],
   ["Yadav ko 3 carton pila packet", { cat: "memory", kinds: ["order"], retailer: "r08", items: [["maggi", 3]] }],
+  // ---- learned units and business expressions
+  ["Verma ko 4 bandal parle g", { cat: "memory", kinds: ["order"], retailer: "r03", items: [["parleg-80", 4]], unit: "bandal" }],
+  ["Sharma ko 5 carton maggi, khata mein daal do", { cat: "expression", kinds: ["order"], retailer: "r01", items: [["maggi", 5]], terms: "credit" }],
+  ["Gupta ko 2 crate coke, nakad sauda", { cat: "expression", kinds: ["order"], retailer: "r02", items: [["coke", 2]], terms: "cash" }],
+  ["Jain ko 3 box lux jaldi bhejna", { cat: "expression", kinds: ["order"], retailer: "r04", items: [["lux", 3]], urgent: true }],
   // ---- filler / noisy speech
   ["arre bhai suno, Sharma ji ko 5 carton maggi bhej dena", { cat: "noise", kinds: ["order"], retailer: "r01", items: [["maggi", 5]] }],
   ["haan toh Gupta ko 2 crate coke please", { cat: "noise", kinds: ["order"], retailer: "r02", items: [["coke", 2]] }],
 ];
 
-const fields = ["intent", "retailer", "product", "quantity", "amount", "exclusion"] as const;
+const fields = ["intent", "retailer", "product", "quantity", "unit", "amount", "exclusion", "expression"] as const;
 const score: Record<string, { ok: number; n: number }> = Object.fromEntries(fields.map((f) => [f, { ok: 0, n: 0 }]));
 const byCat: Record<string, { ok: number; n: number }> = {};
 const fails: string[] = [];
@@ -118,6 +131,8 @@ for (const [text, e] of C) {
   }
   if (e.excluded) check("exclusion", JSON.stringify(order?.excluded.map((x) => x.productId)) === JSON.stringify(e.excluded), `${order?.excluded.map((x) => x.productId)} ≠ ${e.excluded}`);
   if (e.repeat) check("intent", !!order?.repeat, "repeat not detected");
+  if (e.unit) check("unit", order?.items[0]?.unitWord === e.unit, `${order?.items[0]?.unitWord} ≠ ${e.unit}`);
+  if (e.terms || e.urgent) check("expression", (order?.terms ?? undefined) === e.terms && !!order?.urgent === !!e.urgent, `terms ${order?.terms}/${order?.urgent} ≠ ${e.terms}/${e.urgent}`);
   byCat[e.cat] ??= { ok: 0, n: 0 };
   byCat[e.cat].n++;
   if (!errs.length) byCat[e.cat].ok++;

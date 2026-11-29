@@ -1,7 +1,7 @@
 import { db, notConfigured, verifyWorkspace } from "@/lib/server/env";
 
 interface Rec { kind: string; id: string; data: unknown; updatedAt: number }
-const KINDS = new Set(["product", "retailer", "order", "payment", "visit", "user", "alias", "distributor", "move", "event"]);
+const KINDS = new Set(["product", "retailer", "order", "payment", "visit", "user", "alias", "distributor", "move", "event", "rate"]);
 
 /**
  * Two-way sync. Client pushes changed records and receives everything other

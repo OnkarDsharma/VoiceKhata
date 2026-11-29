@@ -48,13 +48,13 @@ export default function TeamPage() {
     <div className="space-y-4 pt-2 lg:max-w-4xl">
       <h1 className="text-2xl font-extrabold">{L("टीम", "Team")}</h1>
 
-      <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
+      <ul className="divide-y divide-line overflow-hidden rounded-2xl bg-card ring-1 ring-line">
         {s.users.map((u) => {
           const mine = s.orders.filter((o) => o.createdBy === u.id && o.createdAt >= today);
           const del = s.orders.filter((o) => o.delivery?.userId === u.id && o.delivery.status === "delivered" && (o.delivery.at ?? 0) >= today).length;
           const visits = s.visits.filter((v) => v.userId === u.id && v.at >= today).length;
           return (
-            <li key={u.id} className={`flex items-center gap-3 rounded-2xl border border-line bg-card p-3 ${u.active ? "" : "opacity-50"}`}>
+            <li key={u.id} className={`flex items-center gap-3 px-4 py-3 ${u.active ? "" : "opacity-50"}`}>
               <span className="grid h-10 w-10 place-items-center rounded-full bg-marigold-2 font-extrabold text-saffron">{u.name[0]}</span>
               <span className="min-w-0 flex-1">
                 <b className="block">{u.name} {u.id === me?.id && <Badge>{L("आप", "you")}</Badge>}</b>
