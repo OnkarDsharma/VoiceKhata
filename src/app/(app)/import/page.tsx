@@ -58,7 +58,7 @@ export default function ImportPage() {
   };
 
   return (
-    <div className="space-y-4 pt-2">
+    <div className="space-y-4 pt-2 lg:max-w-4xl">
       <div className="flex items-center gap-3">
         <Khatu state={busy ? "thinking" : grid ? "happy" : "idle"} size={64} />
         <div>

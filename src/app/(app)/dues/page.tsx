@@ -38,7 +38,7 @@ export default function DuesPage() {
         </div>
       </Card>
 
-      <ul className="space-y-2">
+      <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
         {rows.map(({ r, l }) => {
           const risk = riskLevel(l);
           const d = daysSince(l.oldestUnpaidAt);

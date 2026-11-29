@@ -47,7 +47,7 @@ export default function VisitsPage() {
       {data.followUps.length > 0 && (
         <section>
           <h2 className="mb-1.5 text-xs font-bold uppercase tracking-wide text-ink-3">{L("आज फिर जाना है", "Follow-ups due")}</h2>
-          <ul className="space-y-2">
+          <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
             {data.followUps.map((v) => {
               const r = s.retailers.find((x) => x.id === v.retailerId);
               return r && (
@@ -60,7 +60,7 @@ export default function VisitsPage() {
 
       <section>
         <h2 className="mb-1.5 text-xs font-bold uppercase tracking-wide text-ink-3">{L("बाकी दुकानें — सबसे पुरानी पहले", "Still to visit — longest gap first")}</h2>
-        <ul className="space-y-2">
+        <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
           {data.beat.map(({ r, last, bal }) => {
             const d = daysSince(last, now);
             return (

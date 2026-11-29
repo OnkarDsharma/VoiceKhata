@@ -37,7 +37,7 @@ export default function StockPage() {
           <button key={String(v)} onClick={() => setOnlyLow(v)} className={`rounded-full border px-3 py-1 ${onlyLow === v ? "border-ink bg-ink text-white" : "border-line bg-card"}`}>{v ? t("lowStock") : t("all")}</button>
         ))}
       </div>
-      <ul className="space-y-2">
+      <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0 xl:grid-cols-3">
         {list.map((p) => {
           const pct = Math.min(100, (p.stock / (p.reorder * 3)) * 100);
           const isLow = p.stock <= p.reorder;

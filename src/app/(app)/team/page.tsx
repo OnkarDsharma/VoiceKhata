@@ -45,10 +45,10 @@ export default function TeamPage() {
   const code = s.workspace ? joinCode(s.workspace) : "";
 
   return (
-    <div className="space-y-4 pt-2">
+    <div className="space-y-4 pt-2 lg:max-w-4xl">
       <h1 className="text-2xl font-extrabold">{L("टीम", "Team")}</h1>
 
-      <ul className="space-y-2">
+      <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
         {s.users.map((u) => {
           const mine = s.orders.filter((o) => o.createdBy === u.id && o.createdAt >= today);
           const del = s.orders.filter((o) => o.delivery?.userId === u.id && o.delivery.status === "delivered" && (o.delivery.at ?? 0) >= today).length;

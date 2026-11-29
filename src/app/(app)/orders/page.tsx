@@ -19,7 +19,7 @@ export default function OrdersPage() {
   const voiceShare = orders.length ? Math.round((orders.filter((o) => o.source === "voice").length / orders.length) * 100) : 0;
 
   return (
-    <div className="space-y-4 pt-2">
+    <div className="space-y-4 pt-2 lg:max-w-4xl">
       <div className="flex items-baseline justify-between">
         <h1 className="text-2xl font-extrabold">{lang === "hi" ? "बिल" : "Bills"}</h1>
         <span className="text-sm text-ink-3">{orders.length} · 🎤 {voiceShare}% {lang === "hi" ? "आवाज़ से" : "by voice"}</span>

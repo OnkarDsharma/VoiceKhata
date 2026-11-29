@@ -73,7 +73,7 @@ export default function InvoicePage() {
   };
 
   return (
-    <div className="space-y-3 pt-2">
+    <div className="space-y-3 pt-2 lg:mx-auto lg:max-w-3xl">
       <div className="no-print grid grid-cols-2 gap-2">
         <a href={waLink(wa)} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1fa855] py-3 font-bold text-white">
           <Icon name="whatsapp" className="h-5 w-5" />{t("sendWhatsApp")}

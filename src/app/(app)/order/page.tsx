@@ -302,7 +302,8 @@ export default function OrderPage() {
   const pickerItem = picker?.type === "product" && picker.ikey && pickerDraft?.kind === "order" ? pickerDraft.items.find((i) => i.key === picker.ikey) : undefined;
 
   return (
-    <div className="space-y-4 pt-2">
+    <div className="pt-2 lg:grid lg:grid-cols-[minmax(340px,400px)_1fr] lg:items-start lg:gap-8">
+      <div className="space-y-4 lg:sticky lg:top-6">
       {/* ---------- mic hero ---------- */}
       <Card className="ruled relative overflow-hidden text-center">
         <div className="flex items-center justify-between text-xs">
@@ -353,6 +354,29 @@ export default function OrderPage() {
         <button className="grid w-12 place-items-center rounded-xl bg-ink text-white" aria-label="Send"><Icon name="send" /></button>
       </form>
 
+      {/* ---------- examples ---------- */}
+      {(
+        <div className={drafts.length ? "hidden lg:block" : ""}>
+          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-3">{t("tryThese")}</p>
+          <div className="flex flex-wrap gap-2">
+            {EXAMPLES.map((e) => (
+              <button key={e} onClick={() => handleText(e)} className="rounded-full border border-line bg-card px-3 py-1.5 text-left text-sm text-ink-2 hover:border-marigold hover:text-ink">
+                “{e}”
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      </div>
+
+      <div className="mt-4 space-y-4 lg:mt-0">
+      {!drafts.length && (
+        <div className="hidden min-h-[60vh] flex-col items-center justify-center rounded-3xl border-2 border-dashed border-line text-center text-ink-3 lg:flex">
+          <Icon name="mic" className="h-10 w-10" />
+          <p className="mt-2 text-lg font-semibold">{lang === "hi" ? "बोलिए या लिखिए — कार्ड यहाँ दिखेंगे" : "Speak or type — cards appear here"}</p>
+          <p className="text-sm">{lang === "hi" ? "ऑर्डर, पेमेंट, डिलीवरी, विज़िट या सवाल" : "Orders, payments, deliveries, visits or questions"}</p>
+        </div>
+      )}
       {/* ---------- results ---------- */}
       {drafts.map((d) => {
         if (d.kind === "answer")
@@ -385,7 +409,7 @@ export default function OrderPage() {
       })}
 
       {pendingCount > 0 && (
-        <div className="sticky bottom-24 z-20 flex gap-2 rise">
+        <div className="sticky bottom-24 z-20 flex gap-2 rise lg:bottom-6">
           <button onClick={cancelAll} className="flex-1 rounded-2xl border border-line bg-card py-3.5 font-bold text-ink-2">{t("cancel")}</button>
           <button onClick={confirmAll} className="flex-[2] rounded-2xl bg-leaf py-3.5 text-lg font-bold text-white shadow-lg">
             <span className="inline-flex items-center gap-2"><Icon name="check" />{t("confirm")}{pendingCount > 1 ? ` (${pendingCount})` : ""}</span>
@@ -393,24 +417,12 @@ export default function OrderPage() {
         </div>
       )}
 
-      {/* ---------- examples ---------- */}
-      {!drafts.length && (
-        <div>
-          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-3">{t("tryThese")}</p>
-          <div className="flex flex-wrap gap-2">
-            {EXAMPLES.map((e) => (
-              <button key={e} onClick={() => handleText(e)} className="rounded-full border border-line bg-card px-3 py-1.5 text-left text-sm text-ink-2 hover:border-marigold hover:text-ink">
-                “{e}”
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
       {drafts.length > 0 && pendingCount === 0 && (
         <button onClick={() => { setDrafts([]); setTranscript(""); }} className="w-full rounded-2xl border border-dashed border-line py-3 font-semibold text-ink-2">
           + {t("newOrder")}
         </button>
       )}
+      </div>
 
       <ProductPicker
         open={picker?.type === "product"}

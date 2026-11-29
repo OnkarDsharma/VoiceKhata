@@ -37,7 +37,7 @@ export default function MorePage() {
   ].filter((i) => i.show);
 
   return (
-    <div className="space-y-4 pt-2">
+    <div className="space-y-4 pt-2 lg:max-w-4xl">
       <Card className="flex items-center gap-3">
         <Khatu state="idle" size={64} />
         <div className="min-w-0 flex-1">

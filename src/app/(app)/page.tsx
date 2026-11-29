@@ -43,9 +43,9 @@ export default function Dashboard() {
   const greet = lang === "hi" ? (hour < 12 ? "सुप्रभात" : hour < 17 ? "नमस्ते" : "शुभ संध्या") : hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   return (
-    <div className="space-y-4 pt-2">
+    <div className="space-y-4 pt-2 lg:grid lg:grid-cols-2 lg:items-start lg:gap-5 lg:space-y-0">
       {/* ---------- morning briefing: the opener ---------- */}
-      <button onClick={play} className="relative w-full overflow-hidden rounded-3xl bg-ink p-5 text-left text-white shadow-xl">
+      <button onClick={play} className="relative w-full overflow-hidden rounded-3xl lg:col-span-2 bg-ink p-5 text-left text-white shadow-xl">
         <span className="pointer-events-none absolute -right-8 -top-8 h-36 w-36 rounded-full bg-marigold/25" />
         <span className="pointer-events-none absolute -bottom-10 right-10 h-24 w-24 rounded-full bg-marigold/15" />
         <span className="relative block text-sm opacity-70">{greet}, {s.distributor.owner} {lang === "hi" ? "जी" : ""}</span>
@@ -63,7 +63,7 @@ export default function Dashboard() {
       </button>
 
       {/* ---------- stats ---------- */}
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 gap-3 lg:col-span-2 lg:grid-cols-4">
         <Stat label={t("todayOrders")} value={String(data.today.count)} href="/orders" />
         <Stat label={t("todaySales")} value={inr(data.today.total)} href="/orders" />
         <Stat label={t("totalDues")} value={inr(data.dues)} tone="bad" href="/dues" />

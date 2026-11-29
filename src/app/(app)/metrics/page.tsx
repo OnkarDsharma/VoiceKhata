@@ -51,12 +51,12 @@ export default function MetricsPage() {
   ];
 
   return (
-    <div className="space-y-4 pt-2">
+    <div className="space-y-4 pt-2 lg:max-w-4xl">
       <div>
         <h1 className="text-2xl font-extrabold">{L("पायलट मीट्रिक्स", "Pilot metrics")}</h1>
         <p className="text-sm text-ink-3">{L("पिछले 30 दिन · Phase 1 के लक्ष्य", "Last 30 days · Phase 1 success targets")}</p>
       </div>
-      <div className="grid gap-3">
+      <div className="grid gap-3 lg:grid-cols-2">
         {rows.map((r) => (
           <Card key={r.label} className="flex items-center justify-between gap-3">
             <div>

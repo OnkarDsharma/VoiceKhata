@@ -36,7 +36,7 @@ export default function DeliveriesPage() {
           <button key={t} onClick={() => setTab(t)} className={`rounded-full border px-3 py-1 ${tab === t ? "border-ink bg-ink text-white" : "border-line bg-card"}`}>{t === "pending" ? L("बाकी", "Pending") : L("हो गई", "Delivered")}</button>
         ))}
       </div>
-      <ul className="space-y-2">
+      <ul className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-3 lg:space-y-0">
         {list.map((o) => {
           const r = retailerById[o.retailerId];
           return (
