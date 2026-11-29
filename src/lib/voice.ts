@@ -174,25 +174,101 @@ function synthLocal(text: string, lang: "hi" | "en") {
   });
 }
 
-/** Split into sentence-sized chunks so the first one plays while the rest are synthesised. */
+/** First sentence alone (fast start), then the rest grouped so there are fewer joins. */
 function chunks(text: string) {
-  return text.split(/(?<=[।.!?])\s+|—/).map((x) => x.trim()).filter(Boolean)
-    .flatMap((x) => (x.length > 220 ? x.split(/,\s*/) : [x]));
+  const sentences = text.split(/(?<=[।.!?])\s+/).map((x) => x.trim()).filter(Boolean);
+  const out: string[] = [];
+  for (const sen of sentences) {
+    const last = out[out.length - 1];
+    if (out.length > 1 && last && last.length + sen.length < 160) out[out.length - 1] = `${last} ${sen}`;
+    else out.push(sen);
+  }
+  return out;
 }
 
-async function speakLocal(text: string, lang: "hi" | "en", token: number) {
-  const parts = chunks(spellNumbers(text, lang)).map((x) => (lang === "en" ? x.toLowerCase() : x));
-  setVoice({ state: "loading", engine: "on-device" });
-  let next = parts.length ? synthLocal(parts[0], lang) : null;
-  for (let i = 0; i < parts.length && next; i++) {
-    const { audio, rate } = await next;
-    if (token !== speakToken) return;
-    next = i + 1 < parts.length ? synthLocal(parts[i + 1], lang) : null; // synthesise ahead
-    const buf = ctx().createBuffer(1, audio.length, rate);
-    buf.copyToChannel(new Float32Array(audio), 0);
-    setVoice({ state: "speaking", progress: null });
-    await playBuffer(buf, token, LOCAL_RATE[lang]); // MMS voices are slow by default
+// Synthesised clips are cached, so replaying (or a pre-warmed briefing) is instant.
+const clipCache = new Map<string, Promise<{ audio: Float32Array; rate: number }>>();
+function clip(text: string, lang: "hi" | "en") {
+  const key = `${lang}|${text}`;
+  let p = clipCache.get(key);
+  if (!p) {
+    p = synthLocal(text, lang);
+    p.catch(() => clipCache.delete(key));
+    clipCache.set(key, p);
+    if (clipCache.size > 60) clipCache.delete(clipCache.keys().next().value!);
   }
+  return p;
+}
+const localParts = (text: string, lang: "hi" | "en") => chunks(spellNumbers(text, lang)).map((x) => (lang === "en" ? x.toLowerCase() : x));
+
+/** Drop the ~0.3 s of silence MMS adds at each end, keeping a short natural pause. */
+function trimSilence(a: Float32Array, rate: number) {
+  const th = 0.012, keep = Math.round(rate * 0.06);
+  let i = 0; while (i < a.length && Math.abs(a[i]) < th) i++;
+  let j = a.length - 1; while (j > i && Math.abs(a[j]) < th) j--;
+  return a.subarray(Math.max(0, i - keep), Math.min(a.length, j + keep * 2));
+}
+
+const scheduled = new Set<AudioBufferSourceNode>();
+
+async function speakLocal(text: string, lang: "hi" | "en", token: number) {
+  const parts = localParts(text, lang);
+  if (!parts.length) return;
+  setVoice({ state: "loading", engine: "on-device" });
+  const jobs = parts.map((p) => clip(p, lang)); // queue everything now: the worker never idles
+  const ac = ctx();
+  const rate = LOCAL_RATE[lang];
+  const totalChars = parts.reduce((n, p) => n + p.length, 0);
+  const t0 = performance.now();
+  const ready: AudioBuffer[] = [];
+  let started = false, at = 0, charsDone = 0, bufferedSecs = 0;
+
+  const schedule = (buf: AudioBuffer) => {
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = rate;
+    src.connect(ac.destination);
+    at = Math.max(at, ac.currentTime + 0.03); // back-to-back on the audio clock, no JS gap
+    src.start(at);
+    scheduled.add(src);
+    src.onended = () => scheduled.delete(src);
+    at += buf.duration / rate + 0.12; // short breath between sentences
+  };
+
+  for (let i = 0; i < jobs.length; i++) {
+    const { audio, rate: sr } = await jobs[i];
+    if (token !== speakToken) return;
+    const pcm = trimSilence(audio, sr);
+    const buf = ac.createBuffer(1, pcm.length, sr);
+    buf.copyToChannel(new Float32Array(pcm), 0);
+    charsDone += parts[i].length;
+    if (started) { schedule(buf); continue; }
+    ready.push(buf);
+    bufferedSecs += buf.duration / rate;
+    // Start once the buffered speech outlasts the time needed to synthesise the rest
+    // (measured on this device), so playback never stalls between sentences.
+    const secsPerChar = (performance.now() - t0) / 1000 / charsDone;
+    const remainingSynth = secsPerChar * (totalChars - charsDone);
+    if (i === jobs.length - 1 || bufferedSecs >= remainingSynth * 1.15) {
+      started = true;
+      setVoice({ state: "speaking", progress: null });
+      ready.forEach(schedule);
+      ready.length = 0;
+    }
+  }
+  const remaining = at - ac.currentTime;
+  if (remaining > 0) await new Promise((r) => setTimeout(r, remaining * 1000));
+}
+
+/**
+ * Pre-synthesise text in the background (e.g. the morning briefing) so tapping
+ * play is instant. Only when the on-device voice is what would be used.
+ */
+export async function prepareSpeech(text: string, lang: "hi" | "en") {
+  if (typeof window === "undefined" || !text) return;
+  if (await osVoice(lang)) return;
+  if (await hasCloudVoice()) return;
+  localParts(text, lang).forEach((p) => clip(p, lang).catch(() => {}));
 }
 
 async function speakCloud(text: string, lang: "hi" | "en", token: number) {
@@ -251,6 +327,8 @@ export const stopSpeaking = () => {
   window.speechSynthesis?.cancel();
   try { currentSource?.stop(); } catch {}
   currentSource = null;
+  scheduled.forEach((src) => { try { src.stop(); } catch {} });
+  scheduled.clear();
   setVoice({ state: "idle", progress: null });
 };
 

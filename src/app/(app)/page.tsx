@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Khatu } from "@/components/Khatu";
 import { Badge, Card, Icon } from "@/components/ui";
 import { briefing, DAY, daySales, daysSince, inr, lowStock, orderTotals, retailerLedger, riskLevel, startOfDay } from "@/lib/domain";
 import { useT } from "@/lib/i18n";
 import { useMaps, useStore } from "@/lib/store";
-import { speak, stopSpeaking, useVoiceStatus } from "@/lib/voice";
+import { prepareSpeech, speak, stopSpeaking, useVoiceStatus } from "@/lib/voice";
 
 export default function Dashboard() {
   const { t, lang } = useT();
@@ -34,10 +34,22 @@ export default function Dashboard() {
     };
   }, [s, now]);
 
+  // Warm up the briefing audio once the voice has been used before (model cached),
+  // so the opener plays instantly with no gaps.
+  const briefText = data.brief[s.replyLang];
+  useEffect(() => {
+    let ok = false;
+    try { ok = localStorage.getItem("vk-voice-ready") === "1"; } catch {}
+    if (!ok) return;
+    const id = setTimeout(() => prepareSpeech(briefText, s.replyLang), 1500);
+    return () => clearTimeout(id);
+  }, [briefText, s.replyLang]);
+
   const play = async () => {
     if (playing) { stopSpeaking(); setPlaying(false); return; }
     setShown(true); setPlaying(true);
     await speak(data.brief[s.replyLang], s.replyLang);
+    try { localStorage.setItem("vk-voice-ready", "1"); } catch {}
     setPlaying(false);
   };
   const hour = new Date(now).getHours();
