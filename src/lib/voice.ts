@@ -121,33 +121,110 @@ export function speak(text: string, lang: "hi" | "en"): Promise<void> {
 
 export const stopSpeaking = () => { if (typeof window !== "undefined") window.speechSynthesis?.cancel(); };
 
+// ---------------------------------------------------------------------------
+// Clip-based recognition: record a short clip, then transcribe it either on
+// the server (Sarvam AI, needs a key) or on the device (Whisper, free).
+// ---------------------------------------------------------------------------
+
+export type ClipEngine = "cloud" | "local";
+
+async function transcribeCloud(blob: Blob, lang: string) {
+  const fd = new FormData();
+  fd.append("file", blob, "speech.webm");
+  fd.append("language", lang);
+  const res = await fetch("/api/stt", { method: "POST", body: fd });
+  const json = await res.json();
+  if (!res.ok) throw new Error(json.error ?? res.status);
+  return (json.transcript as string) ?? "";
+}
+
+let worker: Worker | null = null;
+let seq = 0;
+const pending = new Map<number, { resolve: (t: string) => void; reject: (e: Error) => void }>();
+const progressListeners = new Set<(p: number) => void>();
+
+function getWorker() {
+  if (worker) return worker;
+  worker = new Worker(new URL("./whisper.worker.ts", import.meta.url), { type: "module" });
+  const files = new Map<string, number>();
+  worker.onmessage = (e: MessageEvent<{ type: string; id?: number; text?: string; error?: string; file?: string; progress?: number }>) => {
+    const m = e.data;
+    if (m.type === "progress") {
+      files.set(m.file ?? "", m.progress ?? 0);
+      const avg = [...files.values()].reduce((a, b) => a + b, 0) / files.size;
+      progressListeners.forEach((fn) => fn(avg));
+      return;
+    }
+    const p = m.id != null ? pending.get(m.id) : undefined;
+    if (!p) return;
+    pending.delete(m.id!);
+    if (m.type === "error") p.reject(new Error(m.error));
+    else p.resolve(m.text ?? "");
+  };
+  return worker;
+}
+
+function ask(msg: { audio?: Float32Array; language?: string; warm?: boolean; model?: string }) {
+  const id = ++seq;
+  return new Promise<string>((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    getWorker().postMessage({ id, ...msg }, msg.audio ? [msg.audio.buffer] : []);
+  });
+}
+
+/** Start downloading the on-device model in the background. */
+export const warmLocalSpeech = () => ask({ warm: true }).catch(() => {});
+
+async function transcribeLocal(blob: Blob, lang: string, model?: string) {
+  // Whisper wants 16 kHz mono PCM
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  try {
+    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const audio = new Float32Array(decoded.getChannelData(0));
+    return await ask({ audio, language: lang, model });
+  } finally { ctx.close().catch(() => {}); }
+}
+
+/** Does this browser's Web Speech API actually work? Brave ships the API but blocks Google's servers. */
+export async function browserSpeechBlocked() {
+  if (typeof window === "undefined") return false;
+  const nav = navigator as Navigator & { brave?: { isBrave?: () => Promise<boolean> } };
+  if (nav.brave?.isBrave) { try { return await nav.brave.isBrave(); } catch { return true; } }
+  return !getSR();
+}
+
 /**
- * Cloud speech (Sarvam AI via /api/stt): records with MediaRecorder, stops on
- * tap, ~1.2 s of silence, or after 12 s, then uploads the clip for transcription.
+ * Records with MediaRecorder; stops on tap, ~1.2 s of trailing silence, or
+ * after 12 s; then transcribes with the chosen engine.
  */
-export function useCloudRecorder() {
+export function useClipRecorder() {
   const [recording, setRecording] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const recRef = useRef<MediaRecorder | null>(null);
   const cleanupRef = useRef<() => void>(() => {});
 
-  useEffect(() => () => { if (recRef.current?.state === "recording") recRef.current.stop(); cleanupRef.current(); }, []);
+  useEffect(() => {
+    const fn = (p: number) => setProgress(p >= 100 ? null : p);
+    progressListeners.add(fn);
+    return () => { progressListeners.delete(fn); if (recRef.current?.state === "recording") recRef.current.stop(); cleanupRef.current(); };
+  }, []);
 
   const stop = useCallback(() => { if (recRef.current?.state === "recording") recRef.current.stop(); }, []);
 
-  const start = useCallback(async (lang: string, onText: (t: string) => void) => {
+  const start = useCallback(async (engine: ClipEngine, lang: string, onText: (t: string) => void) => {
     setError(null);
+    if (engine === "local") warmLocalSpeech(); // download the model while the user speaks
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
     catch { setError("mic-denied"); return; }
     window.speechSynthesis?.cancel();
-    const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
+    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"].find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
     const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const chunks: Blob[] = [];
-    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
 
-    // simple voice-activity detection to auto-stop after trailing silence
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ac = new AC();
     const analyser = ac.createAnalyser();
@@ -170,22 +247,18 @@ export function useCloudRecorder() {
       cleanupRef.current();
       setRecording(false);
       if (!chunks.length) return;
-      setUploading(true);
+      setBusy(true);
       try {
-        const fd = new FormData();
-        fd.append("file", new Blob(chunks, { type: rec.mimeType || "audio/webm" }), "speech.webm");
-        fd.append("language", lang);
-        const res = await fetch("/api/stt", { method: "POST", body: fd });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error ?? res.status);
-        if (json.transcript) onText(json.transcript);
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        const text = engine === "cloud" ? await transcribeCloud(blob, lang) : await transcribeLocal(blob, lang);
+        if (text) onText(text); else setError("no-speech");
       } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-      finally { setUploading(false); }
+      finally { setBusy(false); setProgress(null); }
     };
     recRef.current = rec;
     rec.start();
     setRecording(true);
   }, [stop]);
 
-  return { recording, uploading, error, start, stop };
+  return { recording, busy, progress, error, start, stop };
 }

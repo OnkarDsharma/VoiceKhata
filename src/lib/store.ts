@@ -19,7 +19,7 @@ interface State {
   mode: "demo" | "live";
   lang: Lang;
   voiceLang: "hi-IN" | "en-IN";
-  sttEngine: "browser" | "cloud";
+  sttEngine: "browser" | "cloud" | "local";
   autoSpeak: boolean;
   distributor: Distributor;
   products: Product[];

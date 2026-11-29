@@ -136,5 +136,5 @@ export interface VoiceLog {
   kinds: string[];
   corrected: boolean;
   userId?: string;
-  engine?: "browser" | "cloud" | "typed";
+  engine?: "browser" | "cloud" | "local" | "typed";
 }

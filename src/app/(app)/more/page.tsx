@@ -105,8 +105,9 @@ function Settings() {
         <p className="text-xs text-ink-3">GSTIN: <span className="font-mono">{s.distributor.gstin}</span> · {L("राज्य", "State")} {s.distributor.stateCode}</p>
         <div className="pt-1">
           <p className="text-xs font-semibold text-ink-3">{L("आवाज़ पहचान", "Speech recognition")}</p>
-          <div className="mt-1 flex gap-2 text-sm font-semibold">
+          <div className="mt-1 flex flex-wrap gap-2 text-sm font-semibold">
             <button onClick={() => s.setSttEngine("browser")} className={`rounded-full border px-3 py-1 ${s.sttEngine === "browser" ? "border-ink bg-ink text-white" : "border-line"}`}>{L("ब्राउज़र (मुफ़्त)", "Browser (free)")}</button>
+            <button onClick={() => s.setSttEngine("local")} className={`rounded-full border px-3 py-1 ${s.sttEngine === "local" ? "border-ink bg-ink text-white" : "border-line"}`}>{L("डिवाइस पर (मुफ़्त)", "On-device (free)")}</button>
             <button disabled={!integ.stt} onClick={() => s.setSttEngine("cloud")} className={`rounded-full border px-3 py-1 disabled:opacity-40 ${s.sttEngine === "cloud" ? "border-ink bg-ink text-white" : "border-line"}`}>Sarvam AI {integ.stt ? "" : "(off)"}</button>
           </div>
         </div>

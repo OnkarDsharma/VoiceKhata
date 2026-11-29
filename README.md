@@ -13,8 +13,13 @@ A salesman says *"Sharma ji ko 10 peti Parle-G aur 5 carton Maggi"*. VoiceKhata 
 npm i && npm run dev
 ```
 
-Open http://localhost:3000 in **Chrome** (desktop or Android). Chrome supports the Web Speech API in Hindi (`hi-IN`).
-In other browsers the mic is disabled, but you can still type commands or tap the example phrases.
+Open http://localhost:3000. Speech recognition picks the best engine available:
+
+- **Chrome / Edge**: the browser's free Web Speech API (`hi-IN`). Fastest.
+- **Brave, Firefox, Safari**: these block or lack Google's speech service, so VoiceKhata switches automatically to **on-device Whisper** (free, private, runs in WebAssembly). The first use downloads a ~80 MB model, which is cached after that.
+- **Sarvam AI** (optional key): best accuracy for code-mixed Hindi, in any browser.
+
+You can also type commands or tap the example phrases.
 
 ```bash
 npm run test:parser   # 32 Hindi / Hinglish / Devanagari test phrases

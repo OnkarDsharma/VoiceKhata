@@ -13,7 +13,7 @@ import { duesReply, orderReadback, paymentReadback, stockReply } from "@/lib/rep
 import { whatsappText, waLink } from "@/lib/share";
 import { can, useCurrentUser, useMaps, useStore } from "@/lib/store";
 import { briefing } from "@/lib/domain";
-import { speak, stopSpeaking, useCloudRecorder, useSpeechRecognition } from "@/lib/voice";
+import { browserSpeechBlocked, speak, stopSpeaking, useClipRecorder, useSpeechRecognition } from "@/lib/voice";
 import { outcomeLabel } from "@/lib/labels";
 
 type Src = "learned" | "fuzzy" | "none" | "manual";
@@ -51,7 +51,7 @@ export default function OrderPage() {
   const s = useStore();
   const { productById, retailerById } = useMaps();
   const sr = useSpeechRecognition();
-  const cloud = useCloudRecorder();
+  const cloud = useClipRecorder();
   const user = useCurrentUser();
   const startedAt = useRef<number | null>(null);
   const logId = useRef<string | null>(null);
@@ -62,7 +62,7 @@ export default function OrderPage() {
   const [phase, setPhase] = useState<"idle" | "speaking" | "confirm">("idle");
   const [picker, setPicker] = useState<null | { type: "product"; dkey: string; ikey?: string } | { type: "retailer"; dkey: string }>(null);
   const handleRef = useRef<(t: string) => void>(() => {});
-  const engineRef = useRef<"browser" | "cloud" | "typed">("typed");
+  const engineRef = useRef<"browser" | "cloud" | "local" | "typed">("typed");
 
   const matcher = useMemo(() => createMatcher(s.products, s.retailers, s.aliases), [s.products, s.retailers, s.aliases]);
 
@@ -237,12 +237,34 @@ export default function OrderPage() {
   }, [sr.listening, phase]);
   useEffect(() => () => stopSpeaking(), []);
 
-  const useCloud = s.sttEngine === "cloud";
+
+  const engine = s.sttEngine;
+  const useCloud = engine !== "browser";
   const listening = sr.listening || cloud.recording;
   const micAvailable = useCloud || sr.supported;
+  const startClip = (eng: "cloud" | "local") =>
+    cloud.start(eng, useStore.getState().voiceLang, (txt) => { engineRef.current = eng; handleRef.current(txt); });
+
+  // Brave (and some Chromium builds) expose the Web Speech API but block Google's
+  // servers, so it fails instantly with "network". Use on-device speech instead.
+  useEffect(() => {
+    let alive = true;
+    browserSpeechBlocked().then((blocked) => {
+      if (alive && blocked && useStore.getState().sttEngine === "browser") useStore.getState().setSttEngine("local");
+    });
+    return () => { alive = false; };
+  }, []);
+  const startClipRef = useRef<(e: "cloud" | "local") => void>(() => {});
+  useEffect(() => { startClipRef.current = startClip; });
+  useEffect(() => {
+    if (sr.error !== "network") return;
+    useStore.getState().setSttEngine("local");
+    toast(lang === "hi" ? "यह ब्राउज़र Google आवाज़ ब्लॉक करता है — अब फ़ोन/PC पर ही पहचानेंगे। बोलिए…" : "This browser blocks Google speech — switching to on-device speech. Speak now…", "learn");
+    startClipRef.current("local");
+  }, [sr.error, lang]);
   const mascot: KhatuState = celebrate ? "happy"
     : listening ? "listening"
-      : cloud.uploading ? "thinking"
+      : cloud.busy ? "thinking"
         : phase === "speaking" ? "speaking"
           : drafts.some((d) => d.kind === "answer" && d.confused) ? "confused"
             : "idle";
@@ -252,7 +274,7 @@ export default function OrderPage() {
     stopSpeaking();
     setPhase("idle");
     startedAt.current = Date.now();
-    if (useCloud) { cloud.start(s.voiceLang, (txt) => { engineRef.current = "cloud"; handleRef.current(txt); }); return; }
+    if (useCloud) { startClip(engine as "cloud" | "local"); return; }
     sr.start({ lang: s.voiceLang, onFinal: (txt) => { engineRef.current = "browser"; handleRef.current(txt); } });
   };
 
@@ -322,7 +344,7 @@ export default function OrderPage() {
             {listening && <><span className="mic-ring absolute inset-0 rounded-full bg-marigold/40" /><span className="mic-ring absolute inset-0 rounded-full bg-marigold/30 [animation-delay:0.5s]" /></>}
             <button
               onClick={micTap}
-              disabled={!micAvailable || cloud.uploading}
+              disabled={!micAvailable || cloud.busy}
               aria-label={listening ? "Stop listening" : t("tapToSpeak")}
               className={`relative grid h-24 w-24 place-items-center rounded-full text-white shadow-xl transition active:scale-95 disabled:opacity-40 ${listening ? "bg-khata" : "bg-marigold hover:bg-saffron"}`}
             >
@@ -336,15 +358,27 @@ export default function OrderPage() {
               <span className="wave inline-flex h-5 items-center gap-0.5">{[0, 1, 2, 3, 4].map((i) => <span key={i} className="h-5 w-1 rounded bg-marigold" />)}</span>
               {phase === "confirm" ? t("sayHaan") : t("listening")}
             </span>
-          ) : cloud.uploading ? (
-            <span className="text-indigo">{lang === "hi" ? "समझ रहा हूँ…" : "Understanding…"}</span>
+          ) : cloud.busy ? (
+            <span className="text-indigo">
+              {cloud.progress != null
+                ? (lang === "hi" ? `आवाज़ मॉडल डाउनलोड… ${Math.round(cloud.progress)}%` : `Downloading speech model… ${Math.round(cloud.progress)}%`)
+                : lang === "hi" ? "समझ रहा हूँ…" : "Understanding…"}
+            </span>
           ) : phase === "speaking" ? (
             <span className="text-indigo">🔊 …</span>
           ) : micAvailable ? t("tapToSpeak") : <span className="text-sm text-khata">{t("noMic")}</span>}
         </p>
         <p className="mt-1 min-h-6 text-ink-2">{sr.listening ? sr.interim : transcript && <>“{transcript}”</>}</p>
-        {useCloud && <p className="text-[11px] font-semibold text-indigo">Sarvam AI · cloud speech</p>}
-        {((sr.error && sr.error !== "unsupported") || cloud.error) && <p className="mt-1 text-xs text-khata">Mic: {cloud.error ?? sr.error}</p>}
+        {engine === "cloud" && <p className="text-[11px] font-semibold text-indigo">Sarvam AI · cloud speech</p>}
+        {engine === "local" && <p className="text-[11px] font-semibold text-indigo">{lang === "hi" ? "फ़ोन/PC पर ही आवाज़ पहचान (मुफ़्त)" : "On-device speech (free, private)"}</p>}
+        {(cloud.error || (sr.error && !["unsupported", "network"].includes(sr.error))) && (
+          <p className="mt-1 text-xs text-khata">
+            {cloud.error === "mic-denied" || sr.error === "not-allowed"
+              ? (lang === "hi" ? "माइक की इजाज़त नहीं मिली — ब्राउज़र के एड्रेस बार में 🎤 पर क्लिक करके Allow कीजिए" : "Microphone blocked — allow it from the 🎤 icon in the address bar")
+              : cloud.error === "no-speech" ? (lang === "hi" ? "कुछ सुनाई नहीं दिया, फिर से बोलिए" : "Didn't hear anything — try again")
+                : `Mic: ${cloud.error ?? sr.error}`}
+          </p>
+        )}
         {user && !can(user.role, "order") && <p className="mt-2 rounded-lg bg-marigold-2 px-2 py-1 text-xs text-saffron">{lang === "hi" ? "डिलीवरी मोड: डिलीवरी, पेमेंट और उधार बोल सकते हैं" : "Delivery mode: speak deliveries, payments and dues"}</p>}
       </Card>
 
