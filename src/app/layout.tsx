@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Mukta, Yatra_One } from "next/font/google";
+import { PwaBoot } from "@/components/PwaBoot";
 import "./globals.css";
 
 const mukta = Mukta({ variable: "--font-mukta", subsets: ["latin", "devanagari"], weight: ["400", "500", "600", "700", "800"] });
@@ -22,7 +23,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="hi" className={`${mukta.variable} ${yatra.variable} h-full antialiased`}>
-      <body className="min-h-full">{children}</body>
+      <body className="min-h-full">
+        <PwaBoot />
+        {children}
+      </body>
     </html>
   );
 }

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { Badge, Card, Icon, toast } from "@/components/ui";
+import { Khatu } from "@/components/Khatu";
+import { Badge, Card, Icon } from "@/components/ui";
 import { briefing, DAY, daySales, daysSince, inr, lowStock, orderTotals, retailerLedger, riskLevel, startOfDay } from "@/lib/domain";
 import { useT } from "@/lib/i18n";
 import { useMaps, useStore } from "@/lib/store";
@@ -49,12 +50,13 @@ export default function Dashboard() {
         <span className="pointer-events-none absolute -bottom-10 right-10 h-24 w-24 rounded-full bg-marigold/15" />
         <span className="relative block text-sm opacity-70">{greet}, {s.distributor.owner} {lang === "hi" ? "जी" : ""}</span>
         <span className="relative mt-1 flex items-center gap-3">
-          <span className={`grid h-12 w-12 shrink-0 place-items-center rounded-full bg-marigold ${playing ? "animate-pulse" : ""}`}>
-            <Icon name={playing ? "stop" : "play"} className="h-6 w-6" />
-          </span>
-          <span>
+          <span className="-my-2 -ml-2 shrink-0"><Khatu state={playing ? "speaking" : shown ? "happy" : "resting"} size={76} /></span>
+          <span className="flex-1">
             <span className="block text-xl font-extrabold leading-tight">{t("briefing")}</span>
             <span className="block text-sm opacity-70">{t("briefingSub")}</span>
+          </span>
+          <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-full bg-marigold ${playing ? "animate-pulse" : ""}`}>
+            <Icon name={playing ? "stop" : "play"} className="h-5 w-5" />
           </span>
         </span>
         {shown && <span className="rise relative mt-3 block text-[15px] leading-relaxed opacity-90">{lang === "hi" ? data.brief.hi : data.brief.en}</span>}
@@ -141,7 +143,6 @@ export default function Dashboard() {
         </ul>
       </Card>
 
-      <Settings />
     </div>
   );
 }
@@ -152,37 +153,5 @@ function Stat({ label, value, tone, href }: { label: string; value: string; tone
       <span className="block text-xs font-semibold text-ink-3">{label}</span>
       <span className={`block text-2xl font-extrabold num ${tone === "bad" ? "text-khata" : tone === "warn" ? "text-saffron" : ""}`}>{value}</span>
     </Link>
-  );
-}
-
-function Settings() {
-  const { t, lang } = useT();
-  const s = useStore();
-  const field = (k: "name" | "owner" | "upi" | "gstin", label: string) => (
-    <label className="block text-sm">
-      <span className="text-xs font-semibold text-ink-3">{label}</span>
-      <input value={s.distributor[k]} onChange={(e) => s.updateDistributor({ [k]: e.target.value })} className="mt-0.5 w-full rounded-lg border border-line bg-paper px-2.5 py-2 outline-none focus:border-marigold" />
-    </label>
-  );
-  return (
-    <details className="rounded-2xl border border-line bg-card p-4">
-      <summary className="flex cursor-pointer items-center gap-2 font-bold"><Icon name="gear" className="h-5 w-5" />{t("settings")}</summary>
-      <div className="mt-3 space-y-2">
-        {field("name", lang === "hi" ? "फ़र्म का नाम" : "Business name")}
-        {field("owner", lang === "hi" ? "मालिक का नाम" : "Owner name")}
-        {field("upi", "UPI ID")}
-        {field("gstin", "GSTIN")}
-        <label className="flex items-center gap-2 pt-1 text-sm">
-          <input type="checkbox" checked={s.autoSpeak} onChange={(e) => s.setAutoSpeak(e.target.checked)} />
-          {lang === "hi" ? "जवाब बोलकर सुनाएँ और “हाँ” सुनें" : "Speak replies and listen for “haan”"}
-        </label>
-        <button
-          onClick={() => { if (confirm(lang === "hi" ? "सारा डेमो डेटा रीसेट करें?" : "Reset all demo data?")) { s.reset(); toast("✓ Reset"); } }}
-          className="mt-2 w-full rounded-lg border border-khata/30 py-2 font-semibold text-khata"
-        >
-          {t("resetDemo")}
-        </button>
-      </div>
-    </details>
   );
 }

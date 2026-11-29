@@ -9,13 +9,17 @@ export function lineTotals(i: OrderItem) {
   return { taxable, tax, total: r2(taxable + tax) };
 }
 
-export function orderTotals(o: Pick<Order, "items">) {
+/** Totals for an order. Inter-state supplies carry IGST instead of CGST + SGST. */
+export function orderTotals(o: Pick<Order, "items">, interState = false) {
   let taxable = 0, tax = 0;
   for (const i of o.items) { const l = lineTotals(i); taxable += l.taxable; tax += l.tax; }
   taxable = r2(taxable); tax = r2(tax);
   const exact = r2(taxable + tax);
   const total = Math.round(exact);
-  return { taxable, cgst: r2(tax / 2), sgst: r2(tax / 2), tax, roundOff: r2(total - exact), total };
+  return {
+    taxable, tax, total, roundOff: r2(total - exact), interState,
+    cgst: interState ? 0 : r2(tax / 2), sgst: interState ? 0 : r2(tax / 2), igst: interState ? tax : 0,
+  };
 }
 
 /** HSN-wise tax summary for the invoice footer */

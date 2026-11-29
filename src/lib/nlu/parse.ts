@@ -26,6 +26,8 @@ export type Command =
   | { kind: "dues"; retailer: RetailerRef | null }
   | { kind: "stock"; productId: string | null; phrase: string }
   | { kind: "briefing" }
+  | { kind: "visit"; retailer: RetailerRef; outcome: "no_order" | "follow_up" | "closed"; followUpDays: number | null; note: string }
+  | { kind: "delivery"; retailer: RetailerRef; cash: number | null; failed: boolean; mode: "cash" | "upi" | "cheque" }
   | { kind: "unknown"; text: string };
 
 export interface ParseResult {
@@ -159,9 +161,34 @@ function findProduct(tokens: Token[], m: Matcher): { productId: string | null; p
   return { productId: match.confidence >= 0.5 ? match.id : null, phrase };
 }
 
+const NONE_REF: RetailerRef = { phrase: "", retailerId: null, match: { id: null, confidence: 0, source: "none", alternatives: [] } };
+const DELIVERY_RE = /\b(deliver\w*|pahu?n?ch\w*|utar\w*|utra|maal de diya|maal pahu?n?cha)\b/;
+const DELIVERY_FAIL_RE = /\b(nahi hua|nahi ho paya|wapas|return|vapas|band tha|mana kar)\b/;
+const VISIT_RE = /\b(visit\w*|follow ?up|dukan band|shop band|band thi|band tha|order nahi|nahi diya order|kal order|baad me order|baad mein order|kal aana|parso)\b/;
+
+/** Whole-utterance intents that shouldn't be split into clauses. */
+function wholeIntent(roman: string, tokens: Token[], m: Matcher, text: string): Command | null {
+  const nums = (tokens.filter((t) => t.t === "num") as { t: "num"; v: number }[]).map((n) => n.v);
+  if (DELIVERY_RE.test(roman)) {
+    const { ref } = findRetailer(tokens.filter((t) => t.t === "word"), m, false);
+    const mode = words(tokens).map((w) => MODE_WORDS[w]).find(Boolean) ?? "cash";
+    return { kind: "delivery", retailer: ref ?? NONE_REF, cash: nums.length ? Math.max(...nums) : null, failed: DELIVERY_FAIL_RE.test(roman), mode };
+  }
+  if (VISIT_RE.test(roman) && !nums.length) {
+    const { ref } = findRetailer(tokens, m, false);
+    const closed = /\b(band)\b/.test(roman);
+    const followUpDays = /\bparso\b/.test(roman) ? 2 : /\b(agle hafte|next week)\b/.test(roman) ? 7 : /\b(kal|tomorrow)\b/.test(roman) ? 1 : null;
+    const outcome = closed ? "closed" : followUpDays || /follow/.test(roman) ? "follow_up" : "no_order";
+    return { kind: "visit", retailer: ref ?? NONE_REF, outcome, followUpDays: followUpDays ?? (outcome === "follow_up" ? 1 : null), note: text.trim() };
+  }
+  return null;
+}
+
 export function parse(text: string, m: Matcher): ParseResult {
   const { roman, tokens } = normalize(text);
   if (!tokens.length) return { roman, commands: [] };
+  const whole = wholeIntent(roman, tokens, m, text);
+  if (whole) return { roman, commands: [whole] };
   const flat = roman.replace(/aa+/g, "a");
   if (BRIEFING_PHRASES.some((p) => flat.includes(p.replace(/aa+/g, "a")))) return { roman, commands: [{ kind: "briefing" }] };
 

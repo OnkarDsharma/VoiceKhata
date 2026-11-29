@@ -27,6 +27,11 @@ const cases: [string, Expect][] = [
   ["aaj ka hisaab batao", { kinds: ["briefing"] }],
   ["Sharma ko 10 parle g, Verma ne 2000 diye aur maggi kitna bacha", { kinds: ["order", "payment", "stock"], retailer: "r01" }],
   ["soni ko teen carton colgate aur 2 carton red label", { kinds: ["order"], retailer: "r12", items: [["colgate", 3], ["redlabel", 2]] }],
+  ["Sharma ke yahan visit kiya, kal order denge", { kinds: ["visit"], retailer: "r01" }],
+  ["Gupta ki dukan band thi", { kinds: ["visit"], retailer: "r02" }],
+  ["Verma ne aaj order nahi diya", { kinds: ["visit"], retailer: "r03" }],
+  ["Sharma ka maal deliver ho gaya, 3000 cash mila", { kinds: ["delivery"], retailer: "r01", amount: 3000 }],
+  ["जैन सुपर मार्ट का माल पहुँच गया", { kinds: ["delivery"], retailer: "r04" }],
   ["patel ko 1 carton amul ghee aur chaar bag namak", { kinds: ["order"], retailer: "r06", items: [["amulghee", 1], ["tatasalt", 4]] }],
 ];
 
@@ -43,6 +48,7 @@ for (const [text, exp] of cases) {
     const got = c0.items.map((i) => [i.productId, i.qty]);
     if (JSON.stringify(got) !== JSON.stringify(exp.items)) errs.push(`items ${JSON.stringify(got)} ≠ ${JSON.stringify(exp.items)}`);
   }
+  if (exp.amount && c0?.kind === "delivery" && c0.cash !== exp.amount) errs.push(`cash ${c0.cash} ≠ ${exp.amount}`);
   if (exp.amount && c0?.kind === "payment" && c0.amount !== exp.amount) errs.push(`amount ${c0.amount} ≠ ${exp.amount}`);
   if (exp.product && c0?.kind === "stock" && c0.productId !== exp.product) errs.push(`product ${c0.productId} ≠ ${exp.product}`);
   if (errs.length) console.log(`✗ ${text}\n    roman: ${roman}\n    ${errs.join("\n    ")}`);

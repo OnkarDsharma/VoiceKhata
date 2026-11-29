@@ -4,24 +4,29 @@ import { useEffect, useState, type ReactNode } from "react";
 import { create } from "zustand";
 import { useStore } from "@/lib/store";
 
-/* ---------- hydration gate: localStorage only exists on the client ---------- */
-export function Hydrate({ children }: { children: ReactNode }) {
+/* ---------- hydration: localStorage only exists on the client ---------- */
+let hydration: Promise<void> | null = null;
+export function hydrateStore() {
+  hydration ??= Promise.resolve(useStore.persist.rehydrate()).then(() => undefined);
+  return hydration;
+}
+
+export function useHydrated() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     let alive = true;
-    Promise.resolve(useStore.persist.rehydrate()).then(() => {
-      useStore.getState().ensureSeeded();
-      if (alive) setReady(true);
-    });
+    hydrateStore().then(() => { if (alive) setReady(true); });
     return () => { alive = false; };
   }, []);
-  if (!ready)
-    return (
-      <div className="mx-auto max-w-md space-y-3 p-4" aria-busy>
-        {[0, 1, 2].map((i) => <div key={i} className="h-24 animate-pulse rounded-2xl bg-line/60" />)}
-      </div>
-    );
-  return <>{children}</>;
+  return ready;
+}
+
+export function Skeleton() {
+  return (
+    <div className="mx-auto max-w-md space-y-3 p-4" aria-busy>
+      {[0, 1, 2].map((i) => <div key={i} className="h-24 animate-pulse rounded-2xl bg-line/60" />)}
+    </div>
+  );
 }
 
 /* ---------- toasts ---------- */
@@ -113,6 +118,17 @@ const PATHS: Record<string, ReactNode> = {
   rupee: <path d="M7 4h10M7 8h10M7 4c6 0 6 8 0 8l7 8" />,
   arrow: <path d="M5 12h14M13 6l6 6-6 6" />,
   qr: <><rect x="4" y="4" width="6" height="6" /><rect x="14" y="4" width="6" height="6" /><rect x="4" y="14" width="6" height="6" /><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2" /></>,
+  map: <><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z" /><path d="M9 4v14M15 6v14" /></>,
+  truck: <><path d="M3 6h11v10H3zM14 9h4l3 3v4h-7" /><circle cx="7" cy="17" r="2" /><circle cx="17" cy="17" r="2" /></>,
+  users: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 4 6" /></>,
+  upload: <path d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4" />,
+  cloud: <path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 10 4 4 0 0 1 18 18z" />,
+  chart: <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />,
+  camera: <><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></>,
+  lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
+  download: <path d="M12 4v12M7 11l5 5 5-5M4 20h16" />,
+  link: <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />,
+  smile: <><circle cx="12" cy="12" r="9" /><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01" /></>,
   gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2" /></>,
 };
 

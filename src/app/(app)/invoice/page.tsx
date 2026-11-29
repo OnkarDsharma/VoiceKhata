@@ -5,7 +5,11 @@ import { Card, Icon } from "@/components/ui";
 import { UpiQr } from "@/components/UpiQr";
 import { hsnSummary, inr, lineTotals, orderTotals, retailerLedger } from "@/lib/domain";
 import { useT } from "@/lib/i18n";
+import { eInvoiceJson, isInterState, STATES } from "@/lib/gst";
 import { upiLink, whatsappText, waLink } from "@/lib/share";
+import { useIntegrations } from "@/lib/sync";
+import { useState } from "react";
+import { toast } from "@/components/ui";
 import { useMaps, useStore } from "@/lib/store";
 import { useHash } from "@/lib/useHash";
 
@@ -29,25 +33,65 @@ export default function InvoicePage() {
   const { t } = useT();
   const s = useStore();
   const { productById, retailerById } = useMaps();
+  const integ = useIntegrations();
+  const [payUrl, setPayUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const order = s.orders.find((o) => o.id === id) ?? (id ? undefined : [...s.orders].sort((a, b) => b.createdAt - a.createdAt)[0]);
 
   if (!order) return <Card className="mt-4 text-center">Invoice not found. <Link href="/orders" className="font-semibold text-saffron">All bills →</Link></Card>;
   const r = retailerById[order.retailerId];
   const d = s.distributor;
-  const tot = orderTotals(order);
+  const inter = isInterState(d, r);
+  const tot = orderTotals(order, inter);
   const bal = retailerLedger(r.id, s.orders, s.payments, s.openings).balance;
   const upi = upiLink(d, tot.total, order.invoiceNo);
   const date = new Date(order.createdAt);
+  const L = (hi: string, en: string) => (s.lang === "hi" ? hi : en);
+  const pos = r.stateCode ?? d.stateCode;
+  const wa = whatsappText(order, r, d, productById, bal, window.location.origin) + (payUrl ? `\n\nPay online: ${payUrl}` : "");
+
+  const downloadEinvoice = () => {
+    const blob = new Blob([JSON.stringify([eInvoiceJson(order, r, d, productById)], null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `${order.invoiceNo.replace(/\//g, "-")}-einvoice.json`; a.click();
+  };
+  const makeLink = async () => {
+    if (!s.workspace) { toast(L("पहले टीम → क्लाउड चालू करें", "Turn on cloud sync under Team first"), "warn"); return; }
+    setBusy("link");
+    const res = await fetch("/api/payments/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ amount: tot.total, invoiceNo: order.invoiceNo, retailerId: r.id, retailerName: r.name, phone: r.phone, workspaceId: s.workspace.id, secret: s.workspace.secret }) });
+    const json = await res.json().catch(() => ({}));
+    setBusy(null);
+    if (res.ok && json.url) { setPayUrl(json.url); toast(L("पेमेंट लिंक बन गया", "Payment link created")); } else toast(`⚠ ${json.error ?? res.status}`, "warn");
+  };
+  const sendBusiness = async () => {
+    if (!s.workspace || !r.phone) return;
+    setBusy("wa");
+    const res = await fetch("/api/whatsapp", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: r.phone, text: wa, workspaceId: s.workspace.id, secret: s.workspace.secret }) });
+    const json = await res.json().catch(() => ({}));
+    setBusy(null);
+    toast(res.ok ? L("WhatsApp पर भेज दिया", "Sent on WhatsApp") : `⚠ ${json.error ?? res.status}`, res.ok ? "ok" : "warn");
+  };
 
   return (
     <div className="space-y-3 pt-2">
       <div className="no-print grid grid-cols-2 gap-2">
-        <a href={waLink(whatsappText(order, r, d, productById, bal, window.location.origin))} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1fa855] py-3 font-bold text-white">
+        <a href={waLink(wa)} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1fa855] py-3 font-bold text-white">
           <Icon name="whatsapp" className="h-5 w-5" />{t("sendWhatsApp")}
         </a>
         <button onClick={() => window.print()} className="flex items-center justify-center gap-1.5 rounded-xl border border-line bg-card py-3 font-bold">
           <Icon name="print" className="h-5 w-5" />{t("print")}
         </button>
+        {integ.payments && (
+          payUrl
+            ? <a href={payUrl} target="_blank" rel="noreferrer" className="col-span-2 truncate rounded-xl border border-indigo/30 bg-indigo/5 px-3 py-2.5 text-center text-sm font-semibold text-indigo">{payUrl}</a>
+            : <button disabled={busy === "link"} onClick={makeLink} className="flex items-center justify-center gap-1.5 rounded-xl border border-line bg-card py-2.5 text-sm font-bold"><Icon name="link" className="h-4 w-4" />{busy === "link" ? "…" : L("पेमेंट लिंक", "Payment link")}</button>
+        )}
+        {integ.whatsapp && r.phone && s.workspace && (
+          <button disabled={busy === "wa"} onClick={sendBusiness} className="flex items-center justify-center gap-1.5 rounded-xl border border-[#1fa855]/40 bg-card py-2.5 text-sm font-bold text-[#167a3e]"><Icon name="send" className="h-4 w-4" />{busy === "wa" ? "…" : `WhatsApp API → ${r.phone.slice(-4)}`}</button>
+        )}
+        {r.gstin && (
+          <button onClick={downloadEinvoice} className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border border-line bg-card py-2.5 text-sm font-bold"><Icon name="download" className="h-4 w-4" />{L("e-Invoice JSON (IRP के लिए)", "e-Invoice JSON (for IRP upload)")}</button>
+        )}
       </div>
 
       <article className="print-sheet rounded-2xl border border-line bg-white p-4 text-[13px] shadow-sm">
@@ -55,7 +99,8 @@ export default function InvoicePage() {
           <div>
             <h1 className="text-xl font-extrabold">{d.name}</h1>
             <p className="text-ink-2">{d.address}</p>
-            <p className="text-ink-2">GSTIN: <span className="font-mono">{d.gstin}</span> <span className="text-[10px] text-ink-3">(demo)</span></p>
+            <p className="text-ink-2">{d.city} {d.pin}</p>
+            <p className="text-ink-2">GSTIN: <span className="font-mono">{d.gstin}</span>{s.mode === "demo" && <span className="text-[10px] text-ink-3"> (demo)</span>}</p>
           </div>
           <div className="text-right">
             <p className="text-xs font-bold uppercase tracking-wider text-saffron">Tax Invoice</p>
@@ -68,11 +113,13 @@ export default function InvoicePage() {
           <div>
             <p className="text-[11px] font-bold uppercase text-ink-3">Bill to</p>
             <p className="font-bold">{r.name}</p>
-            <p className="text-ink-2">{r.owner}, {r.area}, Indore</p>
+            <p className="text-ink-2">{r.owner}, {r.area}, {d.city}</p>
+            {r.gstin ? <p className="text-ink-2">GSTIN: <span className="font-mono">{r.gstin}</span></p> : <p className="text-[11px] text-ink-3">{L("अपंजीकृत (B2C)", "Unregistered (B2C)")}</p>}
           </div>
           <div className="text-right">
             <p className="text-[11px] font-bold uppercase text-ink-3">Place of supply</p>
-            <p>Madhya Pradesh (23)</p>
+            <p>{STATES[pos] ?? pos} ({pos})</p>
+            {inter && <p className="text-[11px] font-semibold text-indigo">Inter-state · IGST</p>}
             {order.source === "voice" && <p className="mt-1 inline-block rounded-full bg-marigold-2 px-2 text-[11px] font-semibold text-saffron">🎤 voice order</p>}
           </div>
         </section>
@@ -106,17 +153,23 @@ export default function InvoicePage() {
 
         <section className="mt-3 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
           <table className="self-start text-[11px]">
-            <thead><tr className="text-left text-ink-3"><th className="pr-2">HSN</th><th className="pr-2">Taxable</th><th className="pr-2">CGST</th><th>SGST</th></tr></thead>
+            <thead><tr className="text-left text-ink-3"><th className="pr-2">HSN</th><th className="pr-2">Taxable</th>{inter ? <th>IGST</th> : <><th className="pr-2">CGST</th><th>SGST</th></>}</tr></thead>
             <tbody>
               {hsnSummary(order, productById).map((h) => (
-                <tr key={`${h.hsn}-${h.gst}`} className="num"><td className="pr-2 font-mono">{h.hsn}</td><td className="pr-2">{inr(h.taxable, 2)}</td><td className="pr-2">{h.gst / 2}% {inr(h.tax / 2, 2)}</td><td>{h.gst / 2}% {inr(h.tax / 2, 2)}</td></tr>
+                <tr key={`${h.hsn}-${h.gst}`} className="num"><td className="pr-2 font-mono">{h.hsn}</td><td className="pr-2">{inr(h.taxable, 2)}</td>{inter ? <td>{h.gst}% {inr(h.tax, 2)}</td> : <><td className="pr-2">{h.gst / 2}% {inr(h.tax / 2, 2)}</td><td>{h.gst / 2}% {inr(h.tax / 2, 2)}</td></>}</tr>
               ))}
             </tbody>
           </table>
           <dl className="ml-auto w-full max-w-60 space-y-0.5 text-right num">
             <div className="flex justify-between gap-4"><dt className="text-ink-2">Taxable</dt><dd>{inr(tot.taxable, 2)}</dd></div>
-            <div className="flex justify-between gap-4"><dt className="text-ink-2">CGST</dt><dd>{inr(tot.cgst, 2)}</dd></div>
-            <div className="flex justify-between gap-4"><dt className="text-ink-2">SGST</dt><dd>{inr(tot.sgst, 2)}</dd></div>
+            {inter ? (
+              <div className="flex justify-between gap-4"><dt className="text-ink-2">IGST</dt><dd>{inr(tot.igst, 2)}</dd></div>
+            ) : (
+              <>
+                <div className="flex justify-between gap-4"><dt className="text-ink-2">CGST</dt><dd>{inr(tot.cgst, 2)}</dd></div>
+                <div className="flex justify-between gap-4"><dt className="text-ink-2">SGST</dt><dd>{inr(tot.sgst, 2)}</dd></div>
+              </>
+            )}
             <div className="flex justify-between gap-4"><dt className="text-ink-2">Round off</dt><dd>{tot.roundOff.toFixed(2)}</dd></div>
             <div className="mt-1 flex justify-between gap-4 border-t-2 border-ink pt-1 text-base font-extrabold"><dt>Total</dt><dd>{inr(tot.total)}</dd></div>
           </dl>

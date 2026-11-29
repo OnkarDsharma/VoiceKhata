@@ -1,3 +1,4 @@
+import { demoGstin } from "@/lib/gst";
 import type { Distributor, Product, Retailer } from "@/lib/types";
 
 // Demo catalogue for an Indore FMCG distributor.
@@ -36,18 +37,18 @@ export const PRODUCTS: Product[] = [
 ];
 
 export const RETAILERS: Retailer[] = [
-  { id: "r01", name: "Sharma General Store", nameHi: "शर्मा जनरल स्टोर", owner: "Ramesh Sharma", area: "Vijay Nagar", aliases: ["sharma", "sharma ji", "sharma general"] },
+  { id: "r01", gstin: demoGstin("23", "AAAPS1111K1Z"), name: "Sharma General Store", nameHi: "शर्मा जनरल स्टोर", owner: "Ramesh Sharma", area: "Vijay Nagar", aliases: ["sharma", "sharma ji", "sharma general"], stateCode: "23" },
   { id: "r02", name: "Gupta Kirana", nameHi: "गुप्ता किराना", owner: "Sunil Gupta", area: "Palasia", aliases: ["gupta", "gupta ji", "gupta kirana"] },
   { id: "r03", name: "Verma Provision Store", nameHi: "वर्मा प्रोविज़न स्टोर", owner: "Anil Verma", area: "Rajwada", aliases: ["verma", "verma ji", "varma"] },
-  { id: "r04", name: "Jain Super Mart", nameHi: "जैन सुपर मार्ट", owner: "Mahesh Jain", area: "Sapna Sangeeta", aliases: ["jain", "jain ji", "jain mart"] },
-  { id: "r05", name: "Agrawal Traders", nameHi: "अग्रवाल ट्रेडर्स", owner: "Rohit Agrawal", area: "Bhawarkua", aliases: ["agrawal", "agarwal", "aggarwal"] },
+  { id: "r04", gstin: demoGstin("23", "AABCJ2222M1Z"), name: "Jain Super Mart", nameHi: "जैन सुपर मार्ट", owner: "Mahesh Jain", area: "Sapna Sangeeta", aliases: ["jain", "jain ji", "jain mart"] },
+  { id: "r05", gstin: demoGstin("23", "AAAPA3333R1Z"), name: "Agrawal Traders", nameHi: "अग्रवाल ट्रेडर्स", owner: "Rohit Agrawal", area: "Bhawarkua", aliases: ["agrawal", "agarwal", "aggarwal"] },
   { id: "r06", name: "Patel Kirana Bhandar", nameHi: "पटेल किराना भंडार", owner: "Kiran Patel", area: "Khajrana", aliases: ["patel", "patel bhai", "patel ji"] },
   { id: "r07", name: "Khan General Store", nameHi: "ख़ान जनरल स्टोर", owner: "Imran Khan", area: "Azad Nagar", aliases: ["khan", "khan bhai", "khan sahab"] },
   { id: "r08", name: "Yadav Dairy & Kirana", nameHi: "यादव डेयरी एंड किराना", owner: "Suresh Yadav", area: "Musakhedi", aliases: ["yadav", "yadav ji", "yadav dairy"] },
   { id: "r09", name: "Mishra Stores", nameHi: "मिश्रा स्टोर्स", owner: "Alok Mishra", area: "Annapurna", aliases: ["mishra", "mishra ji"] },
-  { id: "r10", name: "Singh Brothers", nameHi: "सिंह ब्रदर्स", owner: "Gurpreet Singh", area: "Rajendra Nagar", aliases: ["singh", "singh brothers", "sardar ji"] },
+  { id: "r10", gstin: demoGstin("23", "AAFFS4444B1Z"), name: "Singh Brothers", nameHi: "सिंह ब्रदर्स", owner: "Gurpreet Singh", area: "Rajendra Nagar", aliases: ["singh", "singh brothers", "sardar ji"] },
   { id: "r11", name: "Maheshwari Kirana", nameHi: "माहेश्वरी किराना", owner: "Pooja Maheshwari", area: "Sudama Nagar", aliases: ["maheshwari", "maheshvari"] },
-  { id: "r12", name: "Soni Super Store", nameHi: "सोनी सुपर स्टोर", owner: "Deepak Soni", area: "MG Road", aliases: ["soni", "soni ji", "sony"] },
+  { id: "r12", gstin: demoGstin("23", "AAAPS5555D1Z"), name: "Soni Super Store", nameHi: "सोनी सुपर स्टोर", owner: "Deepak Soni", area: "MG Road", aliases: ["soni", "soni ji", "sony"] },
   { id: "r13", name: "Rathore Provision", nameHi: "राठौर प्रोविज़न", owner: "Vikram Rathore", area: "Bengali Square", aliases: ["rathore", "rathor", "rathod"] },
   { id: "r14", name: "Choudhary Mart", nameHi: "चौधरी मार्ट", owner: "Ravi Choudhary", area: "Nipania", aliases: ["choudhary", "chaudhary", "chaudhri"] },
   { id: "r15", name: "Bansal Kirana", nameHi: "बंसल किराना", owner: "Neha Bansal", area: "Scheme 54", aliases: ["bansal", "bansal ji"] },
@@ -56,8 +57,14 @@ export const RETAILERS: Retailer[] = [
 export const DEFAULT_DISTRIBUTOR: Distributor = {
   name: "Rajesh Traders",
   owner: "Rajesh",
-  address: "12, Siyaganj Main Road, Indore, MP 452007",
-  gstin: "23AAAAA0000A1Z5",
+  address: "12, Siyaganj Main Road",
+  city: "Indore",
+  pin: "452007",
+  gstin: demoGstin("23"),
+  stateCode: "23",
   phone: "",
   upi: "rajeshtraders@demo",
 };
+
+/** Every demo retailer is in Madhya Pradesh (state 23) unless edited. */
+export const withState = (r: Retailer): Retailer => ({ stateCode: "23", ...r });

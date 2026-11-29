@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Khatu, type KhatuState } from "@/components/Khatu";
 import { ProductPicker, RetailerPicker } from "@/components/Pickers";
 import { Badge, Card, Icon, toast } from "@/components/ui";
 import { inr, lineTotals, orderTotals, retailerLedger } from "@/lib/domain";
@@ -10,16 +11,25 @@ import { createMatcher } from "@/lib/nlu/match";
 import { parse, yesNo, type Command } from "@/lib/nlu/parse";
 import { duesReply, orderReadback, paymentReadback, stockReply } from "@/lib/replies";
 import { whatsappText, waLink } from "@/lib/share";
-import { useMaps, useStore } from "@/lib/store";
+import { can, useCurrentUser, useMaps, useStore } from "@/lib/store";
 import { briefing } from "@/lib/domain";
-import { speak, stopSpeaking, useSpeechRecognition } from "@/lib/voice";
+import { speak, stopSpeaking, useCloudRecorder, useSpeechRecognition } from "@/lib/voice";
+import { outcomeLabel } from "@/lib/labels";
 
 type Src = "learned" | "fuzzy" | "none" | "manual";
 interface DItem { key: string; phrase: string; productId: string | null; qty: number; source: Src; confidence: number; alternatives: string[]; justLearned?: boolean }
 interface DOrder { key: string; kind: "order"; retailerId: string | null; retailerPhrase: string; retailerSource: Src; retailerAlts: string[]; items: DItem[]; status: "pending" | "saved" | "cancelled"; orderId?: string }
 interface DPayment { key: string; kind: "payment"; retailerId: string | null; retailerPhrase: string; amount: number | null; mode: "cash" | "upi" | "cheque"; status: "pending" | "saved" | "cancelled" }
-interface DAnswer { key: string; kind: "answer"; icon: string; title: string; text: string; href?: string }
-type Draft = DOrder | DPayment | DAnswer;
+interface DAnswer { key: string; kind: "answer"; icon: string; title: string; text: string; href?: string; confused?: boolean }
+interface DVisit { key: string; kind: "visit"; retailerId: string | null; retailerPhrase: string; outcome: "no_order" | "follow_up" | "closed"; followUpDays: number | null; note: string; status: "pending" | "saved" | "cancelled" }
+interface DDelivery { key: string; kind: "delivery"; retailerId: string | null; retailerPhrase: string; orderId: string | null; cash: number | null; mode: "cash" | "upi" | "cheque"; failed: boolean; status: "pending" | "saved" | "cancelled" }
+type Draft = DOrder | DPayment | DAnswer | DVisit | DDelivery;
+
+/** Oldest undelivered bill for a shop — what the delivery person is most likely dropping off. */
+function pendingOrderFor(retailerId: string | null) {
+  if (!retailerId) return null;
+  return useStore.getState().orders.filter((o) => o.retailerId === retailerId && o.delivery?.status !== "delivered").sort((a, b) => a.createdAt - b.createdAt)[0]?.id ?? null;
+}
 
 const k = () => Math.random().toString(36).slice(2, 9);
 
@@ -32,6 +42,8 @@ const EXAMPLES = [
   "Maggi ka stock kitna hai",
   "Khan bhai ko 3 crate coke, Jain ne 2000 diye aur Dhara kitna bacha",
   "aaj ka hisaab batao",
+  "Gupta ki dukan band thi",
+  "Sharma ka maal deliver ho gaya, 3000 cash mila",
 ];
 
 export default function OrderPage() {
@@ -39,12 +51,18 @@ export default function OrderPage() {
   const s = useStore();
   const { productById, retailerById } = useMaps();
   const sr = useSpeechRecognition();
+  const cloud = useCloudRecorder();
+  const user = useCurrentUser();
+  const startedAt = useRef<number | null>(null);
+  const logId = useRef<string | null>(null);
+  const [celebrate, setCelebrate] = useState(false);
   const [text, setText] = useState("");
   const [transcript, setTranscript] = useState("");
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [phase, setPhase] = useState<"idle" | "speaking" | "confirm">("idle");
   const [picker, setPicker] = useState<null | { type: "product"; dkey: string; ikey?: string } | { type: "retailer"; dkey: string }>(null);
   const handleRef = useRef<(t: string) => void>(() => {});
+  const engineRef = useRef<"browser" | "cloud" | "typed">("typed");
 
   const matcher = useMemo(() => createMatcher(s.products, s.retailers, s.aliases), [s.products, s.retailers, s.aliases]);
 
@@ -72,12 +90,16 @@ export default function OrderPage() {
           const p = c.productId ? st.products.find((x) => x.id === c.productId)! : null;
           return { key: k(), kind: "answer", icon: "box", title: p ? (lang === "hi" ? p.nameHi : p.name) : t("lowStock"), text: stockReply(p, st.products, lang), href: "/stock" };
         }
+        case "visit":
+          return { key: k(), kind: "visit", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, outcome: c.outcome, followUpDays: c.followUpDays, note: c.note };
+        case "delivery":
+          return { key: k(), kind: "delivery", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, orderId: pendingOrderFor(c.retailer.retailerId), cash: c.cash, mode: c.mode, failed: c.failed };
         case "briefing": {
           const b = briefing(st);
           return { key: k(), kind: "answer", icon: "bulb", title: t("briefing"), text: lang === "hi" ? b.hi : b.en, href: "/" };
         }
         default:
-          return { key: k(), kind: "answer", icon: "x", title: t("didntGet"), text: `“${c.text}”` };
+          return { key: k(), kind: "answer", icon: "x", title: t("didntGet"), text: `“${c.text}”`, confused: true };
       }
     });
   }, [lang, t]);
@@ -96,6 +118,16 @@ export default function OrderPage() {
         if (d.items.some((i) => !i.productId)) parts.push(`${t("unknownProduct")} “${d.items.filter((i) => !i.productId).map((i) => i.phrase).join(", ")}”`);
       }
       if (d.kind === "payment" && d.status === "pending" && d.amount) parts.push(paymentReadback(d.retailerId ? rm[d.retailerId] : undefined, d.amount, d.mode, lang));
+      if (d.kind === "visit" && d.status === "pending") {
+        const r = d.retailerId ? rm[d.retailerId] : undefined;
+        parts.push(lang === "hi" ? `${r?.nameHi ?? "दुकान"} की विज़िट: ${outcomeLabel(d.outcome, "hi")}।` : `Visit to ${r?.name ?? "shop"}: ${outcomeLabel(d.outcome, "en")}.`);
+      }
+      if (d.kind === "delivery" && d.status === "pending") {
+        const r = d.retailerId ? rm[d.retailerId] : undefined;
+        parts.push(lang === "hi"
+          ? `${r?.nameHi ?? "दुकान"} की डिलीवरी ${d.failed ? "नहीं हुई" : "हो गई"}${d.cash ? `, ${d.cash} रुपये मिले` : ""}।`
+          : `${r?.name ?? "Shop"} delivery ${d.failed ? "failed" : "done"}${d.cash ? `, collected ${inr(d.cash)}` : ""}.`);
+      }
     }
     const needsConfirm = ds.some((d) => d.kind !== "answer" && d.status === "pending");
     if (needsConfirm && lang === "hi") parts.push("पक्का करूँ?");
@@ -128,8 +160,20 @@ export default function OrderPage() {
       if (d.kind === "order" && d.status === "pending") {
         if (!d.retailerId || !d.items.length || d.items.some((i) => !i.productId)) { blocked = true; return d; }
         const items = d.items.map((i) => ({ productId: i.productId!, qty: i.qty, price: pm[i.productId!].price, gst: pm[i.productId!].gst }));
-        const o = st.createOrder(d.retailerId, items, "voice", transcript);
+        if (!can(st.users.find((u) => u.id === st.currentUserId)?.role, "order")) { blocked = true; return d; }
+        const o = st.createOrder(d.retailerId, items, "voice", transcript, startedAt.current ? Date.now() - startedAt.current : undefined);
         return { ...d, status: "saved", orderId: o.id };
+      }
+      if (d.kind === "visit" && d.status === "pending") {
+        if (!d.retailerId) { blocked = true; return d; }
+        st.addVisit({ retailerId: d.retailerId, outcome: d.outcome, note: d.note, followUpAt: d.followUpDays ? new Date().setHours(0, 0, 0, 0) + d.followUpDays * 86_400_000 : undefined });
+        return { ...d, status: "saved" };
+      }
+      if (d.kind === "delivery" && d.status === "pending") {
+        if (!d.retailerId) { blocked = true; return d; }
+        if (d.orderId) st.setDelivery(d.orderId, { status: d.failed ? "failed" : "delivered", cashCollected: d.cash ?? undefined });
+        if (d.cash && !d.failed) st.addPayment(d.retailerId, d.cash, d.mode, "delivery", d.orderId ? st.orders.find((o) => o.id === d.orderId)?.invoiceNo : undefined);
+        return { ...d, status: "saved" };
       }
       if (d.kind === "payment" && d.status === "pending") {
         if (!d.retailerId || !d.amount) { blocked = true; return d; }
@@ -147,9 +191,13 @@ export default function OrderPage() {
     const saved = next.filter((d) => d.kind !== "answer" && d.status === "saved").length;
     if (saved) {
       toast(`✓ ${t("allDone")}`);
+      startedAt.current = null;
+      setCelebrate(true);
+      setTimeout(() => setCelebrate(false), 2600);
       const st2 = useStore.getState();
       const pay = next.find((d): d is DPayment => d.kind === "payment" && d.status === "saved");
-      let msg = lang === "hi" ? "हो गया। बिल बन गया।" : "Done. Invoice created.";
+      const madeBill = next.some((d) => d.kind === "order" && d.status === "saved");
+      let msg = madeBill ? (lang === "hi" ? "हो गया। बिल बन गया।" : "Done. Invoice created.") : lang === "hi" ? "हो गया।" : "Done.";
       if (pay?.retailerId) {
         const bal = retailerLedger(pay.retailerId, st2.orders, st2.payments, st2.openings).balance;
         msg += lang === "hi" ? ` अब ${st2.retailers.find((r) => r.id === pay.retailerId)?.nameHi} का ${Math.round(bal)} रुपये बाकी है।` : ` Balance now ${inr(bal)}.`;
@@ -173,10 +221,12 @@ export default function OrderPage() {
       if (yn === "no") { setPhase("idle"); cancelAll(); return; }
     }
     setTranscript(txt);
+    startedAt.current ??= Date.now();
     const { commands } = parse(txt, matcher);
     const ds = toDrafts(commands);
     setDrafts(ds);
-    useStore.getState().logVoice(txt, commands.map((c) => c.kind));
+    logId.current = useStore.getState().logVoice(txt, commands.map((c) => c.kind), engineRef.current);
+    engineRef.current = "typed";
     speakAndMaybeConfirm(ds);
   }, [phase, pendingCount, matcher, toDrafts, speakAndMaybeConfirm, confirmAll, cancelAll]);
 
@@ -187,11 +237,23 @@ export default function OrderPage() {
   }, [sr.listening, phase]);
   useEffect(() => () => stopSpeaking(), []);
 
+  const useCloud = s.sttEngine === "cloud";
+  const listening = sr.listening || cloud.recording;
+  const micAvailable = useCloud || sr.supported;
+  const mascot: KhatuState = celebrate ? "happy"
+    : listening ? "listening"
+      : cloud.uploading ? "thinking"
+        : phase === "speaking" ? "speaking"
+          : drafts.some((d) => d.kind === "answer" && d.confused) ? "confused"
+            : "idle";
   const micTap = () => {
     if (sr.listening) { sr.stop(); return; }
+    if (cloud.recording) { cloud.stop(); return; }
     stopSpeaking();
     setPhase("idle");
-    sr.start({ lang: s.voiceLang, onFinal: (txt) => handleRef.current(txt) });
+    startedAt.current = Date.now();
+    if (useCloud) { cloud.start(s.voiceLang, (txt) => { engineRef.current = "cloud"; handleRef.current(txt); }); return; }
+    sr.start({ lang: s.voiceLang, onFinal: (txt) => { engineRef.current = "browser"; handleRef.current(txt); } });
   };
 
   // ---------- corrections → learning (side effects stay outside state updaters) ----------
@@ -211,7 +273,7 @@ export default function OrderPage() {
       s.learn("product", item.phrase, id);
       const p = productById[id];
       toast(<span>🧠 {lang === "hi" ? "सीख लिया" : "Learned"}: “{item.phrase}” → {lang === "hi" ? p.nameHi : p.name}</span>, "learn");
-      useStore.getState().logVoice(transcript, ["correction"], true);
+      if (logId.current) s.markCorrected(logId.current);
     }
     update(dkey, (x) => x.kind === "order" ? {
       ...x,
@@ -225,11 +287,13 @@ export default function OrderPage() {
     const learnIt = !!d.retailerPhrase && d.retailerId !== id;
     if (learnIt) {
       s.learn("retailer", d.retailerPhrase, id);
+      if (logId.current) s.markCorrected(logId.current);
       toast(<span>🧠 {lang === "hi" ? "सीख लिया" : "Learned"}: “{d.retailerPhrase}” → {retailerById[id].name}</span>, "learn");
     }
     update(picker.dkey, (x) => {
       if (x.kind === "answer") return x;
       if (x.kind === "order") return { ...x, retailerId: id, retailerSource: learnIt ? "learned" : x.retailerSource };
+      if (x.kind === "delivery") return { ...x, retailerId: id, orderId: pendingOrderFor(id) };
       return { ...x, retailerId: id };
     });
   };
@@ -251,29 +315,36 @@ export default function OrderPage() {
             ))}
           </div>
         </div>
-        <div className="relative mx-auto my-6 grid h-32 w-32 place-items-center">
-          {sr.listening && <><span className="mic-ring absolute inset-0 rounded-full bg-marigold/40" /><span className="mic-ring absolute inset-0 rounded-full bg-marigold/30 [animation-delay:0.5s]" /></>}
-          <button
-            onClick={micTap}
-            disabled={!sr.supported}
-            aria-label={sr.listening ? "Stop listening" : t("tapToSpeak")}
-            className={`relative grid h-28 w-28 place-items-center rounded-full text-white shadow-xl transition active:scale-95 disabled:opacity-40 ${sr.listening ? "bg-khata" : "bg-marigold hover:bg-saffron"}`}
-          >
-            <Icon name={sr.listening ? "stop" : "mic"} className="h-12 w-12" />
-          </button>
+        <div className="my-4 flex items-center justify-center gap-5">
+          <Khatu state={mascot} size={104} />
+          <div className="relative grid h-28 w-28 place-items-center">
+            {listening && <><span className="mic-ring absolute inset-0 rounded-full bg-marigold/40" /><span className="mic-ring absolute inset-0 rounded-full bg-marigold/30 [animation-delay:0.5s]" /></>}
+            <button
+              onClick={micTap}
+              disabled={!micAvailable || cloud.uploading}
+              aria-label={listening ? "Stop listening" : t("tapToSpeak")}
+              className={`relative grid h-24 w-24 place-items-center rounded-full text-white shadow-xl transition active:scale-95 disabled:opacity-40 ${listening ? "bg-khata" : "bg-marigold hover:bg-saffron"}`}
+            >
+              <Icon name={listening ? "stop" : "mic"} className="h-11 w-11" />
+            </button>
+          </div>
         </div>
         <p className="min-h-7 text-lg font-semibold">
-          {sr.listening ? (
+          {listening ? (
             <span className="inline-flex items-center gap-2">
               <span className="wave inline-flex h-5 items-center gap-0.5">{[0, 1, 2, 3, 4].map((i) => <span key={i} className="h-5 w-1 rounded bg-marigold" />)}</span>
               {phase === "confirm" ? t("sayHaan") : t("listening")}
             </span>
+          ) : cloud.uploading ? (
+            <span className="text-indigo">{lang === "hi" ? "समझ रहा हूँ…" : "Understanding…"}</span>
           ) : phase === "speaking" ? (
             <span className="text-indigo">🔊 …</span>
-          ) : sr.supported ? t("tapToSpeak") : <span className="text-sm text-khata">{t("noMic")}</span>}
+          ) : micAvailable ? t("tapToSpeak") : <span className="text-sm text-khata">{t("noMic")}</span>}
         </p>
         <p className="mt-1 min-h-6 text-ink-2">{sr.listening ? sr.interim : transcript && <>“{transcript}”</>}</p>
-        {sr.error && sr.error !== "unsupported" && <p className="mt-1 text-xs text-khata">Mic: {sr.error}</p>}
+        {useCloud && <p className="text-[11px] font-semibold text-indigo">Sarvam AI · cloud speech</p>}
+        {((sr.error && sr.error !== "unsupported") || cloud.error) && <p className="mt-1 text-xs text-khata">Mic: {cloud.error ?? sr.error}</p>}
+        {user && !can(user.role, "order") && <p className="mt-2 rounded-lg bg-marigold-2 px-2 py-1 text-xs text-saffron">{lang === "hi" ? "डिलीवरी मोड: डिलीवरी, पेमेंट और उधार बोल सकते हैं" : "Delivery mode: speak deliveries, payments and dues"}</p>}
       </Card>
 
       {/* ---------- typed fallback ---------- */}
@@ -301,6 +372,7 @@ export default function OrderPage() {
             </Card>
           );
         if (d.kind === "payment") return <PaymentCard key={d.key} d={d} update={update} onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })} />;
+        if (d.kind === "visit" || d.kind === "delivery") return <FieldCard key={d.key} d={d} update={update} onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })} />;
         return (
           <OrderCard
             key={d.key}
@@ -483,6 +555,42 @@ function PaymentCard({ d, update, onPickRetailer }: { d: DPayment; update: (key:
             ))}
           </div>
           {r && <p className="mt-2 text-sm text-ink-2">{t("balance")}: <b className="num">{inr(bal)}</b>{d.status === "pending" && d.amount ? <> → <b className="num text-leaf">{inr(bal - d.amount)}</b></> : null}</p>}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function FieldCard({ d, update, onPickRetailer }: { d: DVisit | DDelivery; update: (key: string, fn: (d: Draft) => Draft) => void; onPickRetailer: () => void }) {
+  const { t, lang } = useT();
+  const s = useStore();
+  const { retailerById } = useMaps();
+  const r = d.retailerId ? retailerById[d.retailerId] : undefined;
+  const order = d.kind === "delivery" && d.orderId ? s.orders.find((o) => o.id === d.orderId) : undefined;
+  const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
+  return (
+    <Card className={`rise ${d.status === "cancelled" ? "opacity-50" : ""} ${d.status === "saved" ? "border-leaf/40" : ""}`}>
+      <div className="flex items-start gap-3">
+        <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${d.kind === "visit" ? "bg-indigo/10 text-indigo" : "bg-marigold-2 text-saffron"}`}><Icon name={d.kind === "visit" ? "map" : "truck"} /></span>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold text-ink-3">{d.status === "saved" ? `✓ ${t("allDone")}` : d.kind === "visit" ? L("विज़िट लिखें", "Log visit") : L("डिलीवरी", "Delivery")}</p>
+          <button disabled={d.status !== "pending"} onClick={onPickRetailer} className={`-ml-1 rounded-lg px-1 text-left text-lg font-bold ${!r ? "bg-khata-2 text-khata" : ""}`}>
+            {r ? (lang === "hi" ? r.nameHi : r.name) : t("unknownRetailer")}
+          </button>
+          {d.kind === "visit" ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {(["no_order", "follow_up", "closed"] as const).map((o) => (
+                <button key={o} disabled={d.status !== "pending"} onClick={() => update(d.key, (x) => (x.kind === "visit" ? { ...x, outcome: o } : x))}
+                  className={`rounded-full border px-3 py-1 text-sm font-semibold ${d.outcome === o ? "border-ink bg-ink text-white" : "border-line"}`}>{outcomeLabel(o, lang)}</button>
+              ))}
+              {d.followUpDays && <Badge tone="warn">{L(`${d.followUpDays} दिन बाद`, `in ${d.followUpDays}d`)}</Badge>}
+            </div>
+          ) : (
+            <div className="mt-1 space-y-1 text-sm">
+              <p className="text-ink-2">{order ? `${order.invoiceNo} · ${inr(orderTotals(order).total)}` : L("कोई बाकी बिल नहीं — सिर्फ़ पेमेंट जमा होगा", "No pending bill — only the payment will be recorded")}</p>
+              <p>{d.failed ? <Badge tone="bad">{L("डिलीवरी नहीं हुई", "Not delivered")}</Badge> : <Badge tone="ok">{L("डिलीवर", "Delivered")}</Badge>} {d.cash ? <b className="num">· {inr(d.cash)} {d.mode.toUpperCase()}</b> : null}</p>
+            </div>
+          )}
         </div>
       </div>
     </Card>

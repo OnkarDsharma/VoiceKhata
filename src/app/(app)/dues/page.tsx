@@ -7,7 +7,8 @@ import { daysSince, inr, orderTotals, retailerLedger, riskLevel } from "@/lib/do
 import { useT } from "@/lib/i18n";
 import { duesReply } from "@/lib/replies";
 import { reminderText, waLink } from "@/lib/share";
-import { useStore } from "@/lib/store";
+import { validateGstin } from "@/lib/gst";
+import { can, useCurrentUser, useStore } from "@/lib/store";
 import type { Payment } from "@/lib/types";
 import { speak } from "@/lib/voice";
 
@@ -107,6 +108,7 @@ function LedgerSheet({ rid, onClose }: { rid: string | null; onClose: () => void
             <button onClick={save} className="flex-1 rounded-lg bg-leaf font-bold text-white">{t("save")}</button>
           </div>
         </div>
+        <RetailerDetails key={r.id} rid={r.id} />
         <ul className="divide-y divide-line text-sm">
           {entries.map((e, i) => (
             <li key={i} className="flex items-center justify-between gap-2 py-2">
@@ -120,5 +122,33 @@ function LedgerSheet({ rid, onClose }: { rid: string | null; onClose: () => void
         </ul>
       </div>
     </Sheet>
+  );
+}
+
+function RetailerDetails({ rid }: { rid: string }) {
+  const { lang } = useT();
+  const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
+  const s = useStore();
+  const me = useCurrentUser();
+  const r = s.retailers.find((x) => x.id === rid)!;
+  const [phone, setPhone] = useState(r.phone ?? "");
+  const [gstin, setGstin] = useState(r.gstin ?? "");
+  if (!can(me?.role, "settings")) return null;
+  const g = gstin ? validateGstin(gstin) : null;
+  const save = () => {
+    if (g && !g.ok) { toast(L("GSTIN सही नहीं है", "GSTIN looks wrong"), "warn"); return; }
+    s.updateRetailer(r.id, { phone: phone.replace(/\D/g, "").slice(-10) || undefined, gstin: gstin || undefined, stateCode: g?.stateCode ?? r.stateCode ?? s.distributor.stateCode });
+    toast("✓");
+  };
+  return (
+    <details className="rounded-2xl border border-line p-3 text-sm">
+      <summary className="cursor-pointer font-semibold">{L("दुकान की जानकारी", "Shop details")} {r.gstin ? "· B2B" : ""}</summary>
+      <div className="mt-2 grid gap-2">
+        <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="numeric" placeholder={L("मोबाइल (WhatsApp)", "Mobile (WhatsApp)")} className="rounded-lg border border-line bg-paper px-2.5 py-2 outline-none" />
+        <input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase().replace(/\s/g, ""))} maxLength={15} placeholder="GSTIN" className={`rounded-lg border bg-paper px-2.5 py-2 font-mono outline-none ${g && !g.ok ? "border-khata" : "border-line"}`} />
+        {g?.ok && g.stateCode !== s.distributor.stateCode && <p className="text-xs text-indigo">{L("दूसरा राज्य — बिल पर IGST लगेगा", "Other state — bills will carry IGST")}</p>}
+        <button onClick={save} className="rounded-lg bg-ink py-2 font-semibold text-white">{L("सेव", "Save")}</button>
+      </div>
+    </details>
   );
 }

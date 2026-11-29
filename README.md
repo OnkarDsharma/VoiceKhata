@@ -3,9 +3,11 @@
 **Voice-first ordering, GST billing and udhaar for India's distributors.**
 A salesman says *"Sharma ji ko 10 peti Parle-G aur 5 carton Maggi"*. VoiceKhata reads the order back, the salesman says *"haan"*, and the GST invoice and WhatsApp bill with a UPI link are ready in seconds.
 
-> Theme: Livelihoods & small business · Round 2 prototype (Phase 0)
+> Theme: Livelihoods & small business · Phase 0 prototype + Phase 1 MVP
 
-## Run it (no keys, no backend)
+<p align="center"><b>Meet Khatu</b> — our mascot, a red bahi-khata with a munim's pencil. It listens, thinks, talks and celebrates as you work (see <code>/mascot</code>).</p>
+
+## Run it (no keys needed)
 
 ```bash
 npm i && npm run dev
@@ -15,8 +17,8 @@ Open http://localhost:3000 in **Chrome** (desktop or Android). Chrome supports t
 In other browsers the mic is disabled, but you can still type commands or tap the example phrases.
 
 ```bash
-npm run test:parser   # 27 Hindi / Hinglish / Devanagari test phrases
-npm run build         # production build (all routes static → deploy to Vercel as-is)
+npm run test:parser   # 32 Hindi / Hinglish / Devanagari test phrases
+npm run build         # production build → deploy to Vercel as-is
 ```
 
 ## What works
@@ -35,7 +37,39 @@ npm run build         # production build (all routes static → deploy to Vercel
 | 🔀 **Several commands in one breath** | *"Khan bhai ko 3 crate coke, Jain ne 2000 diye aur Dhara kitna bacha"* gives 3 cards |
 | 🌐 Hindi / English UI toggle, mobile-first PWA | हिं / EN in the header |
 
-Seed data: 15 Indore retailers, 30 FMCG SKUs (HSN codes and GST slabs) and two weeks of generated order and payment history. Use **Settings → Reset demo data** to start fresh.
+Seed data: 15 Indore retailers, 30 FMCG SKUs (HSN codes and GST slabs) and two weeks of generated order and payment history. Use **More → Settings → Reset demo** to start fresh.
+
+## Phase 1: MVP for the pilot
+
+Everything below works with **no keys** on a single phone. Add the optional env vars and the same build turns into a multi-phone, production-grade setup.
+
+| Phase 1 goal | What's built | Needs keys? |
+|---|---|---|
+| **Real accounts & onboarding** | `/welcome`: try the demo, **set up my business** (GSTIN validated with checksum, state read from the GSTIN, UPI ID, owner PIN), or **join my team** with a code | – |
+| **Roles** | Owner / Salesman / Delivery, each with its own 4-digit PIN and its own navigation. Salesmen can't see team, settings or metrics. Delivery staff can't book orders | – |
+| **Catalogue import** | `/import`: Excel, CSV and **Tally exports** (title rows skipped, columns auto-detected, mapping editable), or a **photo of a rate list** (Hindi + English OCR in the browser) | – |
+| **Field force** | `/visits`: the day's beat sorted by longest gap, follow-ups due, voice visit logs (*"Gupta ki dukan band thi"*, *"Verma ke yahan visit kiya, kal order denge"*) | – |
+| **Delivery** | `/deliveries`: pending drops, cash/UPI collected, **retailer signature as proof of delivery**, or by voice (*"Sharma ka maal deliver ho gaya, 3000 cash mila"*), which posts straight to the ledger | – |
+| **Offline capture** | A service worker caches the app. Orders are saved on the phone and sync when the network returns. The header dot shows offline or synced | – |
+| **Proper GST invoices** | Inter-state supplies get **IGST** automatically. B2B/B2C detection from the retailer's GSTIN. **e-Invoice JSON** (IRP INV-01 v1.1 schema) to download | – |
+| **Pilot metrics** | `/metrics`: % orders by voice, speak→invoice median (target < 2 min), accuracy without correction (target > 85%), team active today | – |
+| **Cloud sync (multi-phone)** | `/api/sync`: two-way, last-write-wins on `updatedAt`, incremental pulls by server time. Owner taps *Turn on cloud sync*, teammates join with a code/QR | Supabase |
+| **Production speech-to-text** | `/api/stt` → Sarvam AI (`saarika`) for code-mixed Hindi. Recorder with silence detection. Pick it under More → Settings | Sarvam |
+| **WhatsApp Business API** | `/api/whatsapp` sends bills to the retailer's number from the invoice screen (template support for outside the 24h window) | Meta |
+| **Payment links + reconciliation** | `/api/payments/link` creates a Razorpay link per bill. `/api/payments/webhook` verifies the signature and posts the payment into the ledger, and every phone picks it up on the next sync | Razorpay |
+
+Demo PINs: **Rajesh (owner) 1111 · Amit (salesman) 2222 · Ravi (delivery) 3333**.
+
+### Turning on the integrations
+
+Copy `.env.example` and set only the ones you need (locally in `.env.local`, or on Vercel → Settings → Environment Variables):
+
+1. **Supabase**: create a project, run [`supabase/schema.sql`](supabase/schema.sql) in the SQL editor, then set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The key stays on the server. RLS is on with no policies, so the public anon key can read nothing.
+2. **Sarvam AI**: set `SARVAM_API_KEY`.
+3. **WhatsApp Cloud API**: set `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`. Optionally set `WHATSAPP_TEMPLATE`, an approved template with one body variable.
+4. **Razorpay**: set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Then add a webhook to `https://<your-app>/api/payments/webhook` for `payment_link.paid` and set `RAZORPAY_WEBHOOK_SECRET`.
+
+`GET /api/status` reports which integrations are on (booleans only). The More → Settings screen shows the same.
 
 ## How the voice pipeline works
 
@@ -55,13 +89,20 @@ The key design choice: we **match against a closed set** (this distributor's own
 ## Code map
 
 ```
-src/lib/nlu/      normalize.ts · match.ts · parse.ts      ← the voice brain (pure TS, unit-tested)
-src/lib/domain.ts GST maths, invoice numbering, FIFO ledger, ageing, briefing
-src/lib/store.ts  Zustand + localStorage (offline-friendly, no backend)
-src/lib/voice.ts  speech recognition hook + TTS
-src/lib/share.ts  WhatsApp text, UPI deep links, retailer-link payload
-src/app/(app)/    /  dashboard · /order voice · /invoice · /orders · /dues · /stock
-src/app/r/        retailer-facing bill page (data travels in the URL hash)
+src/lib/nlu/        normalize.ts · match.ts · parse.ts   ← the voice brain (pure TS, unit-tested)
+src/lib/domain.ts   GST maths (CGST/SGST/IGST), invoice numbering, FIFO ledger, ageing, briefing
+src/lib/gst.ts      GSTIN checksum, state codes, e-invoice JSON
+src/lib/store.ts    Zustand + localStorage: users/roles, orders, deliveries, visits, sync merge
+src/lib/sync.ts     cloud sync engine (push changed, pull since), integration status
+src/lib/importer.ts Excel / CSV / Tally / photo-OCR import with header detection
+src/lib/voice.ts    browser speech hook, Sarvam cloud recorder, TTS
+src/components/Khatu.tsx   the animated mascot (pure SVG + CSS, 7 states)
+src/app/(app)/      / · /order · /orders · /invoice · /dues · /stock · /visits · /deliveries · /import · /team · /metrics · /more
+src/app/welcome/    onboarding: demo · set up business · join team
+src/app/r/          retailer-facing bill page (data travels in the URL hash)
+src/app/api/        status · workspace · sync · stt · whatsapp · payments/link · payments/webhook
+supabase/schema.sql cloud tables
+public/sw.js        offline service worker
 scripts/test-parser.ts
 ```
 
@@ -77,10 +118,11 @@ scripts/test-parser.ts
 
 ## Deploy
 
-Push to GitHub and import the repo in Vercel with default settings. Nothing needs configuring: every route is static and the data lives in the browser.
+Push to GitHub and import the repo in Vercel with default settings. With no env vars it runs as a single-phone app. Add the env vars above to switch on sync, cloud speech, WhatsApp and payments.
 
 ## Notes and limits (prototype)
 
-- Data is stored in `localStorage` per browser. Production would use Postgres/Supabase with offline sync.
+- Without Supabase, data lives in `localStorage` on each phone. With it, phones sync through the server.
+- PINs are a device lock for shared phones, not passwords. The join code is the workspace secret. Before scaling past the pilot, move to Supabase Auth (phone OTP) and per-user tokens.
 - GSTIN and UPI ID are demo values. Change them under **Settings** on Home. GST rates follow the Sept 2025 slabs and are indicative.
 - Speech recognition quality depends on Chrome's `hi-IN` model. Production would use Sarvam or Whisper tuned on trade vocabulary.

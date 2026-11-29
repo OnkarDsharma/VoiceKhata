@@ -120,3 +120,72 @@ export function speak(text: string, lang: "hi" | "en"): Promise<void> {
 }
 
 export const stopSpeaking = () => { if (typeof window !== "undefined") window.speechSynthesis?.cancel(); };
+
+/**
+ * Cloud speech (Sarvam AI via /api/stt): records with MediaRecorder, stops on
+ * tap, ~1.2 s of silence, or after 12 s, then uploads the clip for transcription.
+ */
+export function useCloudRecorder() {
+  const [recording, setRecording] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const recRef = useRef<MediaRecorder | null>(null);
+  const cleanupRef = useRef<() => void>(() => {});
+
+  useEffect(() => () => { if (recRef.current?.state === "recording") recRef.current.stop(); cleanupRef.current(); }, []);
+
+  const stop = useCallback(() => { if (recRef.current?.state === "recording") recRef.current.stop(); }, []);
+
+  const start = useCallback(async (lang: string, onText: (t: string) => void) => {
+    setError(null);
+    let stream: MediaStream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch { setError("mic-denied"); return; }
+    window.speechSynthesis?.cancel();
+    const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
+    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+
+    // simple voice-activity detection to auto-stop after trailing silence
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ac = new AC();
+    const analyser = ac.createAnalyser();
+    ac.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Uint8Array(analyser.fftSize);
+    let heard = false, quietSince = performance.now(), raf = 0;
+    const loop = () => {
+      analyser.getByteTimeDomainData(buf);
+      let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      const now = performance.now();
+      if (peak > 18) { heard = true; quietSince = now; }
+      if (heard && now - quietSince > 1200) { stop(); return; }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    const hardStop = setTimeout(stop, 12_000);
+    cleanupRef.current = () => { cancelAnimationFrame(raf); clearTimeout(hardStop); ac.close().catch(() => {}); stream.getTracks().forEach((t) => t.stop()); };
+
+    rec.onstop = async () => {
+      cleanupRef.current();
+      setRecording(false);
+      if (!chunks.length) return;
+      setUploading(true);
+      try {
+        const fd = new FormData();
+        fd.append("file", new Blob(chunks, { type: rec.mimeType || "audio/webm" }), "speech.webm");
+        fd.append("language", lang);
+        const res = await fetch("/api/stt", { method: "POST", body: fd });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error ?? res.status);
+        if (json.transcript) onText(json.transcript);
+      } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+      finally { setUploading(false); }
+    };
+    recRef.current = rec;
+    rec.start();
+    setRecording(true);
+  }, [stop]);
+
+  return { recording, uploading, error, start, stop };
+}

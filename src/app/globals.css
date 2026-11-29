@@ -74,3 +74,73 @@ body { font-family: var(--font-sans); -webkit-tap-highlight-color: transparent; 
   html, body { background: #fff; }
   .print-sheet { box-shadow: none !important; border: none !important; margin: 0 !important; max-width: none !important; }
 }
+
+/* ---------------- Khatu mascot ---------------- */
+.khatu .k-body { transform-origin: 70px 120px; transform-box: view-box; }
+.khatu .k-waves, .khatu .k-zzz, .khatu .k-dots, .khatu .k-sparkles, .khatu .k-question { opacity: 0; }
+.khatu .k-pencil { transform-origin: 96px 30px; transform-box: view-box; }
+.khatu .k-arm-l { transform-origin: 30px 78px; transform-box: view-box; }
+.khatu .k-arm-r { transform-origin: 110px 78px; transform-box: view-box; }
+.khatu .k-pupils, .khatu .k-lids rect, .khatu .k-shadow { transform-box: view-box; }
+.khatu .k-shadow { transform-origin: 70px 128px; }
+
+@keyframes k-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.02, 0.975); } }
+@keyframes k-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+@keyframes k-shadow { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.9); } }
+@keyframes k-blink { 0%, 92%, 100% { height: 0; } 95% { height: 18px; } }
+@keyframes k-z { 0% { opacity: 0; transform: translate(0, 4px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(6px, -10px); } }
+@keyframes k-wave { 0% { opacity: 0; } 40% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes k-lean { 0%, 100% { transform: rotate(-3deg) translateY(-1px); } 50% { transform: rotate(3deg) translateY(-3px); } }
+@keyframes k-look { 0%, 100% { transform: translate(2px, -3px); } 50% { transform: translate(-2px, -3px); } }
+@keyframes k-dot { 0%, 100% { opacity: 0.2; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+@keyframes k-wiggle { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-10deg); } 75% { transform: rotate(8deg); } }
+@keyframes k-talk { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
+@keyframes k-hop { 0%, 100% { transform: translateY(0) scale(1, 1); } 20% { transform: translateY(0) scale(1.06, 0.92); } 50% { transform: translateY(-14px) scale(0.97, 1.04); } 80% { transform: translateY(0) scale(1.04, 0.96); } }
+@keyframes k-wave-arm { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-55deg); } }
+@keyframes k-sparkle { 0%, 100% { opacity: 0; transform: scale(0.5); } 50% { opacity: 1; transform: scale(1.1); } }
+@keyframes k-tilt { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(-4deg); } }
+@keyframes k-q { 0%, 100% { opacity: 1; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-4px); } }
+
+.khatu-resting .k-body { animation: k-breathe 3.6s ease-in-out infinite; }
+.khatu-resting .k-zzz { opacity: 1; }
+.khatu-resting .k-zzz text { animation: k-z 2.8s ease-in-out infinite; }
+.khatu-resting .k-zzz text:nth-child(2) { animation-delay: 1.2s; }
+
+.khatu-idle .k-body { animation: k-bob 3s ease-in-out infinite; }
+.khatu-idle .k-shadow { animation: k-shadow 3s ease-in-out infinite; }
+.khatu-idle .k-lids rect { animation: k-blink 4.5s infinite; }
+
+.khatu-listening .k-body { animation: k-lean 1.6s ease-in-out infinite; }
+.khatu-listening .k-waves { opacity: 1; }
+.khatu-listening .k-waves path { animation: k-wave 1.2s ease-out infinite; }
+.khatu-listening .k-waves path:nth-child(2), .khatu-listening .k-waves path:nth-child(4) { animation-delay: 0.3s; }
+.khatu-listening .k-arm-l { transform: rotate(25deg); }
+
+.khatu-thinking .k-body { animation: k-breathe 2s ease-in-out infinite; }
+.khatu-thinking .k-pupils { animation: k-look 1.6s ease-in-out infinite; }
+.khatu-thinking .k-dots { opacity: 1; }
+.khatu-thinking .k-dots circle { animation: k-dot 1s ease-in-out infinite; transform-box: fill-box; }
+.khatu-thinking .k-dots circle:nth-child(2) { animation-delay: 0.15s; }
+.khatu-thinking .k-dots circle:nth-child(3) { animation-delay: 0.3s; }
+.khatu-thinking .k-pencil { animation: k-wiggle 0.9s ease-in-out infinite; }
+
+.khatu-speaking .k-body { animation: k-bob 0.6s ease-in-out infinite; }
+.khatu-speaking .k-mouth-talk { animation: k-talk 0.28s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.khatu-speaking .k-arm-r { animation: k-wiggle 1.2s ease-in-out infinite; }
+
+.khatu-happy .k-body { animation: k-hop 0.9s cubic-bezier(0.3, 0.7, 0.4, 1) infinite; }
+.khatu-happy .k-shadow { animation: k-shadow 0.9s ease-in-out infinite; }
+.khatu-happy .k-arm-r { animation: k-wave-arm 0.45s ease-in-out infinite; }
+.khatu-happy .k-arm-l { animation: k-wave-arm 0.45s ease-in-out infinite reverse; }
+.khatu-happy .k-sparkles { opacity: 1; }
+.khatu-happy .k-sparkles path { animation: k-sparkle 1s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.khatu-happy .k-sparkles path:nth-child(2) { animation-delay: 0.3s; }
+.khatu-happy .k-sparkles path:nth-child(3) { animation-delay: 0.6s; }
+
+.khatu-confused .k-body { animation: k-tilt 2s ease-in-out infinite; }
+.khatu-confused .k-question { opacity: 1; animation: k-q 1.4s ease-in-out infinite; transform-box: fill-box; }
+.khatu-confused .k-pupils { transform: translate(-2px, 1px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .khatu * { animation: none !important; }
+}
