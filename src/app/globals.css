@@ -1,26 +1,76 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --paper: #fbf6ec;
+  --card: #ffffff;
+  --ink: #1d2438;
+  --ink-2: #4b5368;
+  --ink-3: #8a8f9e;
+  --line: #ebe3d3;
+  --marigold: #e8890c;
+  --marigold-2: #fff1db;
+  --saffron-deep: #b45f06;
+  --leaf: #157347;
+  --leaf-2: #e3f4ea;
+  --khata: #b3261e;
+  --khata-2: #fde8e6;
+  --indigo: #2f3d8f;
+  color-scheme: light;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-paper: var(--paper);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-marigold: var(--marigold);
+  --color-marigold-2: var(--marigold-2);
+  --color-saffron: var(--saffron-deep);
+  --color-leaf: var(--leaf);
+  --color-leaf-2: var(--leaf-2);
+  --color-khata: var(--khata);
+  --color-khata-2: var(--khata-2);
+  --color-indigo: var(--indigo);
+  --font-sans: var(--font-mukta), system-ui, sans-serif;
+  --font-display: var(--font-yatra), var(--font-mukta), serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html, body { background: var(--paper); color: var(--ink); }
+body { font-family: var(--font-sans); -webkit-tap-highlight-color: transparent; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ruled khata-paper texture for hero cards */
+.ruled {
+  background-image: repeating-linear-gradient(to bottom, transparent 0 27px, rgba(29, 36, 56, 0.06) 27px 28px);
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@keyframes pulse-ring {
+  0% { transform: scale(0.9); opacity: 0.55; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+.mic-ring { animation: pulse-ring 1.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite; }
+
+@keyframes bar { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
+.wave span { animation: bar 0.9s ease-in-out infinite; transform-origin: center; }
+.wave span:nth-child(2) { animation-delay: 0.1s; }
+.wave span:nth-child(3) { animation-delay: 0.2s; }
+.wave span:nth-child(4) { animation-delay: 0.3s; }
+.wave span:nth-child(5) { animation-delay: 0.4s; }
+
+@keyframes rise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+.rise { animation: rise 0.35s ease-out both; }
+
+@keyframes learned-pop { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); } }
+.pop { animation: learned-pop 0.45s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mic-ring, .wave span, .rise, .pop { animation: none; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  html, body { background: #fff; }
+  .print-sheet { box-shadow: none !important; border: none !important; margin: 0 !important; max-width: none !important; }
 }

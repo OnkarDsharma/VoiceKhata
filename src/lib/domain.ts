@@ -1,0 +1,131 @@
+import type { Distributor, Opening, Order, OrderItem, Payment, Product, Retailer } from "./types";
+
+export const DAY = 86_400_000;
+export const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export function lineTotals(i: OrderItem) {
+  const taxable = r2(i.qty * i.price);
+  const tax = r2((taxable * i.gst) / 100);
+  return { taxable, tax, total: r2(taxable + tax) };
+}
+
+export function orderTotals(o: Pick<Order, "items">) {
+  let taxable = 0, tax = 0;
+  for (const i of o.items) { const l = lineTotals(i); taxable += l.taxable; tax += l.tax; }
+  taxable = r2(taxable); tax = r2(tax);
+  const exact = r2(taxable + tax);
+  const total = Math.round(exact);
+  return { taxable, cgst: r2(tax / 2), sgst: r2(tax / 2), tax, roundOff: r2(total - exact), total };
+}
+
+/** HSN-wise tax summary for the invoice footer */
+export function hsnSummary(o: Order, products: Record<string, Product>) {
+  const map = new Map<string, { hsn: string; gst: number; taxable: number; tax: number }>();
+  for (const i of o.items) {
+    const hsn = products[i.productId]?.hsn ?? "-";
+    const key = `${hsn}-${i.gst}`;
+    const l = lineTotals(i);
+    const row = map.get(key) ?? { hsn, gst: i.gst, taxable: 0, tax: 0 };
+    row.taxable = r2(row.taxable + l.taxable); row.tax = r2(row.tax + l.tax);
+    map.set(key, row);
+  }
+  return [...map.values()];
+}
+
+export function fiscalYear(ts: number) {
+  const d = new Date(ts);
+  const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+  return `${String(y).slice(2)}-${String(y + 1).slice(2)}`;
+}
+export const invoiceNo = (ts: number, seq: number) => `VK/${fiscalYear(ts)}/${String(seq).padStart(4, "0")}`;
+
+export interface Ledger {
+  balance: number;
+  billed: number;
+  paid: number;
+  lastPaymentAt: number | null;
+  /** date of the oldest bill not yet covered by payments (FIFO) */
+  oldestUnpaidAt: number | null;
+}
+
+export function retailerLedger(rid: string, orders: Order[], payments: Payment[], openings: Opening[]): Ledger {
+  const bills = [
+    ...openings.filter((o) => o.retailerId === rid).map((o) => ({ at: o.date, amt: o.amount })),
+    ...orders.filter((o) => o.retailerId === rid).map((o) => ({ at: o.createdAt, amt: orderTotals(o).total })),
+  ].sort((a, b) => a.at - b.at);
+  const pays = payments.filter((p) => p.retailerId === rid);
+  const billed = bills.reduce((s, b) => s + b.amt, 0);
+  const paid = pays.reduce((s, p) => s + p.amount, 0);
+  let remaining = paid;
+  let oldestUnpaidAt: number | null = null;
+  for (const b of bills) {
+    if (remaining >= b.amt) { remaining -= b.amt; continue; }
+    oldestUnpaidAt = b.at; break;
+  }
+  const lastPaymentAt = pays.length ? Math.max(...pays.map((p) => p.createdAt)) : null;
+  return { balance: r2(billed - paid), billed: r2(billed), paid: r2(paid), lastPaymentAt, oldestUnpaidAt };
+}
+
+export const daysSince = (ts: number | null, now = Date.now()) => (ts == null ? null : Math.floor((now - ts) / DAY));
+
+export function riskLevel(l: Ledger, now = Date.now()): "ok" | "watch" | "high" {
+  const d = daysSince(l.oldestUnpaidAt, now) ?? 0;
+  if (l.balance <= 0) return "ok";
+  if (d > 30 || l.balance > 25000) return "high";
+  if (d > 15 || l.balance > 10000) return "watch";
+  return "ok";
+}
+
+export const inr = (n: number, decimals = 0) =>
+  "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+
+export const startOfDay = (ts: number) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+export function daySales(orders: Order[], dayStart: number) {
+  const list = orders.filter((o) => o.createdAt >= dayStart && o.createdAt < dayStart + DAY);
+  return { count: list.length, total: list.reduce((s, o) => s + orderTotals(o).total, 0) };
+}
+
+export const lowStock = (products: Product[]) => products.filter((p) => p.stock <= p.reorder).sort((a, b) => a.stock / a.reorder - b.stock / b.reorder);
+
+interface BriefingInput {
+  distributor: Distributor;
+  products: Product[];
+  retailers: Retailer[];
+  orders: Order[];
+  payments: Payment[];
+  openings: Opening[];
+  now?: number;
+}
+
+/** The 20-second morning briefing, in Hindi (Devanagari, for TTS) and English. */
+export function briefing(s: BriefingInput) {
+  const now = s.now ?? Date.now();
+  const today = startOfDay(now);
+  const y = daySales(s.orders, today - DAY);
+  const t = daySales(s.orders, today);
+  const ledgers = s.retailers.map((r) => ({ r, l: retailerLedger(r.id, s.orders, s.payments, s.openings) }));
+  const totalDues = ledgers.reduce((a, x) => a + Math.max(0, x.l.balance), 0);
+  const worst = ledgers.filter((x) => x.l.balance > 0).sort((a, b) => (daysSince(b.l.oldestUnpaidAt, now) ?? 0) - (daysSince(a.l.oldestUnpaidAt, now) ?? 0) || b.l.balance - a.l.balance)[0];
+  const low = lowStock(s.products).slice(0, 2);
+  const n = (x: number) => Math.round(x).toLocaleString("en-IN");
+  const owner = s.distributor.owner;
+
+  const hi: string[] = [`नमस्ते ${owner} जी।`];
+  const en: string[] = [`Good morning ${owner}.`];
+  hi.push(`कल ${y.count} ऑर्डर आए, ${n(y.total)} रुपये की बिक्री हुई।`);
+  en.push(`Yesterday: ${y.count} orders, ₹${n(y.total)} in sales.`);
+  if (t.count) { hi.push(`आज अभी तक ${t.count} ऑर्डर, ${n(t.total)} रुपये।`); en.push(`Today so far: ${t.count} orders, ₹${n(t.total)}.`); }
+  hi.push(`बाज़ार में कुल उधार ${n(totalDues)} रुपये है।`);
+  en.push(`Total outstanding in the market: ₹${n(totalDues)}.`);
+  if (worst) {
+    const d = daysSince(worst.l.oldestUnpaidAt, now) ?? 0;
+    hi.push(`${worst.r.nameHi} का ${n(worst.l.balance)} रुपये, ${d} दिन से बाकी है — आज फ़ोन कर लीजिए।`);
+    en.push(`${worst.r.name} owes ₹${n(worst.l.balance)}, pending ${d} days — worth a call today.`);
+  }
+  if (low.length) {
+    hi.push(`${low.map((p) => p.nameHi).join(" और ")} का स्टॉक कम है, ऑर्डर कर दीजिए।`);
+    en.push(`Low stock: ${low.map((p) => p.name).join(" and ")}. Time to reorder.`);
+  }
+  return { hi: hi.join(" "), en: en.join(" "), stats: { yesterday: y, today: t, totalDues, worst, low } };
+}

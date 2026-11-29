@@ -1,0 +1,490 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ProductPicker, RetailerPicker } from "@/components/Pickers";
+import { Badge, Card, Icon, toast } from "@/components/ui";
+import { inr, lineTotals, orderTotals, retailerLedger } from "@/lib/domain";
+import { useT } from "@/lib/i18n";
+import { createMatcher } from "@/lib/nlu/match";
+import { parse, yesNo, type Command } from "@/lib/nlu/parse";
+import { duesReply, orderReadback, paymentReadback, stockReply } from "@/lib/replies";
+import { whatsappText, waLink } from "@/lib/share";
+import { useMaps, useStore } from "@/lib/store";
+import { briefing } from "@/lib/domain";
+import { speak, stopSpeaking, useSpeechRecognition } from "@/lib/voice";
+
+type Src = "learned" | "fuzzy" | "none" | "manual";
+interface DItem { key: string; phrase: string; productId: string | null; qty: number; source: Src; confidence: number; alternatives: string[]; justLearned?: boolean }
+interface DOrder { key: string; kind: "order"; retailerId: string | null; retailerPhrase: string; retailerSource: Src; retailerAlts: string[]; items: DItem[]; status: "pending" | "saved" | "cancelled"; orderId?: string }
+interface DPayment { key: string; kind: "payment"; retailerId: string | null; retailerPhrase: string; amount: number | null; mode: "cash" | "upi" | "cheque"; status: "pending" | "saved" | "cancelled" }
+interface DAnswer { key: string; kind: "answer"; icon: string; title: string; text: string; href?: string }
+type Draft = DOrder | DPayment | DAnswer;
+
+const k = () => Math.random().toString(36).slice(2, 9);
+
+const EXAMPLES = [
+  "Sharma ji ko 10 peti Parle-G aur 5 carton Maggi",
+  "Gupta ko 2 box laal wala sabun",
+  "शर्मा जी को पाँच पारले वाला बड़ा",
+  "Verma ne 5000 diye UPI se",
+  "Gupta ka kitna baaki hai?",
+  "Maggi ka stock kitna hai",
+  "Khan bhai ko 3 crate coke, Jain ne 2000 diye aur Dhara kitna bacha",
+  "aaj ka hisaab batao",
+];
+
+export default function OrderPage() {
+  const { t, lang } = useT();
+  const s = useStore();
+  const { productById, retailerById } = useMaps();
+  const sr = useSpeechRecognition();
+  const [text, setText] = useState("");
+  const [transcript, setTranscript] = useState("");
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [phase, setPhase] = useState<"idle" | "speaking" | "confirm">("idle");
+  const [picker, setPicker] = useState<null | { type: "product"; dkey: string; ikey?: string } | { type: "retailer"; dkey: string }>(null);
+  const handleRef = useRef<(t: string) => void>(() => {});
+
+  const matcher = useMemo(() => createMatcher(s.products, s.retailers, s.aliases), [s.products, s.retailers, s.aliases]);
+
+  const update = useCallback((key: string, fn: (d: Draft) => Draft) => setDrafts((ds) => ds.map((d) => (d.key === key ? fn(d) : d))), []);
+
+  // ---------- turn parsed commands into editable drafts ----------
+  const toDrafts = useCallback((cmds: Command[]): Draft[] => {
+    const st = useStore.getState();
+    const ctx = { orders: st.orders, payments: st.payments, openings: st.openings, retailers: st.retailers, products: st.products };
+    return cmds.map((c): Draft => {
+      switch (c.kind) {
+        case "order":
+          return {
+            key: k(), kind: "order", status: "pending",
+            retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, retailerSource: c.retailer.match.source, retailerAlts: c.retailer.match.alternatives,
+            items: c.items.map((i) => ({ key: k(), phrase: i.phrase, productId: i.productId, qty: i.qty, source: i.match.source, confidence: i.match.confidence, alternatives: i.match.alternatives })),
+          };
+        case "payment":
+          return { key: k(), kind: "payment", status: "pending", retailerId: c.retailer.retailerId, retailerPhrase: c.retailer.phrase, amount: c.amount, mode: c.mode };
+        case "dues": {
+          const r = c.retailer?.retailerId ? st.retailers.find((x) => x.id === c.retailer!.retailerId)! : null;
+          return { key: k(), kind: "answer", icon: "book", title: r ? (lang === "hi" ? r.nameHi : r.name) : t("totalDues"), text: duesReply(r, ctx, lang), href: "/dues" };
+        }
+        case "stock": {
+          const p = c.productId ? st.products.find((x) => x.id === c.productId)! : null;
+          return { key: k(), kind: "answer", icon: "box", title: p ? (lang === "hi" ? p.nameHi : p.name) : t("lowStock"), text: stockReply(p, st.products, lang), href: "/stock" };
+        }
+        case "briefing": {
+          const b = briefing(st);
+          return { key: k(), kind: "answer", icon: "bulb", title: t("briefing"), text: lang === "hi" ? b.hi : b.en, href: "/" };
+        }
+        default:
+          return { key: k(), kind: "answer", icon: "x", title: t("didntGet"), text: `“${c.text}”` };
+      }
+    });
+  }, [lang, t]);
+
+  const readback = useCallback((ds: Draft[]) => {
+    const st = useStore.getState();
+    const pm = Object.fromEntries(st.products.map((p) => [p.id, p]));
+    const rm = Object.fromEntries(st.retailers.map((r) => [r.id, r]));
+    const parts: string[] = [];
+    for (const d of ds) {
+      if (d.kind === "answer") parts.push(d.text);
+      if (d.kind === "order" && d.status === "pending") {
+        if (!d.retailerId) parts.push(t("unknownRetailer"));
+        const ok = d.items.filter((i) => i.productId).map((i) => ({ productId: i.productId!, qty: i.qty, price: pm[i.productId!].price, gst: pm[i.productId!].gst, p: pm[i.productId!] }));
+        if (ok.length) parts.push(orderReadback(d.retailerId ? rm[d.retailerId] : undefined, ok, lang));
+        if (d.items.some((i) => !i.productId)) parts.push(`${t("unknownProduct")} “${d.items.filter((i) => !i.productId).map((i) => i.phrase).join(", ")}”`);
+      }
+      if (d.kind === "payment" && d.status === "pending" && d.amount) parts.push(paymentReadback(d.retailerId ? rm[d.retailerId] : undefined, d.amount, d.mode, lang));
+    }
+    const needsConfirm = ds.some((d) => d.kind !== "answer" && d.status === "pending");
+    if (needsConfirm && lang === "hi") parts.push("पक्का करूँ?");
+    if (needsConfirm && lang === "en") parts.push("Shall I confirm?");
+    return { speech: parts.join(" "), needsConfirm };
+  }, [lang, t]);
+
+  const listenForConfirm = useCallback(() => {
+    if (!sr.supported) return;
+    setPhase("confirm");
+    sr.start({ lang: useStore.getState().voiceLang, timeoutMs: 7000, onFinal: (txt) => handleRef.current(txt) });
+  }, [sr]);
+
+  const speakAndMaybeConfirm = useCallback(async (ds: Draft[]) => {
+    const { speech, needsConfirm } = readback(ds);
+    if (!useStore.getState().autoSpeak) { setPhase("idle"); return; }
+    setPhase("speaking");
+    await speak(speech, lang);
+    if (needsConfirm) listenForConfirm(); else setPhase("idle");
+  }, [readback, lang, listenForConfirm]);
+
+  // ---------- confirm / cancel ----------
+  const pendingCount = drafts.filter((d) => d.kind !== "answer" && d.status === "pending").length;
+
+  const confirmAll = useCallback(() => {
+    const st = useStore.getState();
+    const pm = Object.fromEntries(st.products.map((p) => [p.id, p]));
+    let blocked = false;
+    const next = drafts.map((d): Draft => {
+      if (d.kind === "order" && d.status === "pending") {
+        if (!d.retailerId || !d.items.length || d.items.some((i) => !i.productId)) { blocked = true; return d; }
+        const items = d.items.map((i) => ({ productId: i.productId!, qty: i.qty, price: pm[i.productId!].price, gst: pm[i.productId!].gst }));
+        const o = st.createOrder(d.retailerId, items, "voice", transcript);
+        return { ...d, status: "saved", orderId: o.id };
+      }
+      if (d.kind === "payment" && d.status === "pending") {
+        if (!d.retailerId || !d.amount) { blocked = true; return d; }
+        st.addPayment(d.retailerId, d.amount, d.mode, "voice");
+        return { ...d, status: "saved" };
+      }
+      return d;
+    });
+    setDrafts(next);
+    if (blocked) {
+      toast(lang === "hi" ? "कुछ चीज़ें अधूरी हैं — लाल वाली ठीक कीजिए" : "Some details are missing — fix the red ones", "warn");
+      speak(lang === "hi" ? "कुछ चीज़ें अधूरी हैं।" : "Some details are missing.", lang);
+      return;
+    }
+    const saved = next.filter((d) => d.kind !== "answer" && d.status === "saved").length;
+    if (saved) {
+      toast(`✓ ${t("allDone")}`);
+      const st2 = useStore.getState();
+      const pay = next.find((d): d is DPayment => d.kind === "payment" && d.status === "saved");
+      let msg = lang === "hi" ? "हो गया। बिल बन गया।" : "Done. Invoice created.";
+      if (pay?.retailerId) {
+        const bal = retailerLedger(pay.retailerId, st2.orders, st2.payments, st2.openings).balance;
+        msg += lang === "hi" ? ` अब ${st2.retailers.find((r) => r.id === pay.retailerId)?.nameHi} का ${Math.round(bal)} रुपये बाकी है।` : ` Balance now ${inr(bal)}.`;
+      }
+      if (st2.autoSpeak) speak(msg, lang);
+    }
+  }, [drafts, lang, t, transcript]);
+
+  const cancelAll = useCallback(() => {
+    setDrafts((ds) => ds.map((d) => (d.kind !== "answer" && d.status === "pending" ? { ...d, status: "cancelled" } : d)));
+    speak(lang === "hi" ? "ठीक है, रद्द कर दिया।" : "Okay, cancelled.", lang);
+  }, [lang]);
+
+  // ---------- main entry: any text from mic, chips or keyboard ----------
+  const handleText = useCallback((raw: string) => {
+    const txt = raw.trim();
+    if (!txt) return;
+    if (phase === "confirm" || (pendingCount > 0 && yesNo(txt) && txt.split(" ").length <= 4)) {
+      const yn = yesNo(txt);
+      if (yn === "yes") { setPhase("idle"); confirmAll(); return; }
+      if (yn === "no") { setPhase("idle"); cancelAll(); return; }
+    }
+    setTranscript(txt);
+    const { commands } = parse(txt, matcher);
+    const ds = toDrafts(commands);
+    setDrafts(ds);
+    useStore.getState().logVoice(txt, commands.map((c) => c.kind));
+    speakAndMaybeConfirm(ds);
+  }, [phase, pendingCount, matcher, toDrafts, speakAndMaybeConfirm, confirmAll, cancelAll]);
+
+  useEffect(() => { handleRef.current = handleText; }, [handleText]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- leave confirm mode when the mic stops
+    if (!sr.listening && phase === "confirm") setPhase("idle");
+  }, [sr.listening, phase]);
+  useEffect(() => () => stopSpeaking(), []);
+
+  const micTap = () => {
+    if (sr.listening) { sr.stop(); return; }
+    stopSpeaking();
+    setPhase("idle");
+    sr.start({ lang: s.voiceLang, onFinal: (txt) => handleRef.current(txt) });
+  };
+
+  // ---------- corrections → learning (side effects stay outside state updaters) ----------
+  const pickProduct = (id: string) => {
+    if (!picker || picker.type !== "product") return;
+    const { dkey, ikey } = picker;
+    const d = drafts.find((x) => x.key === dkey);
+    if (!d || d.kind !== "order") return;
+    if (!ikey) {
+      update(dkey, (x) => x.kind === "order" ? { ...x, items: [...x.items, { key: k(), phrase: "", productId: id, qty: 1, source: "manual", confidence: 1, alternatives: [] }] } : x);
+      return;
+    }
+    const item = d.items.find((i) => i.key === ikey);
+    if (!item) return;
+    const learnIt = !!item.phrase && item.productId !== id;
+    if (learnIt) {
+      s.learn("product", item.phrase, id);
+      const p = productById[id];
+      toast(<span>🧠 {lang === "hi" ? "सीख लिया" : "Learned"}: “{item.phrase}” → {lang === "hi" ? p.nameHi : p.name}</span>, "learn");
+      useStore.getState().logVoice(transcript, ["correction"], true);
+    }
+    update(dkey, (x) => x.kind === "order" ? {
+      ...x,
+      items: x.items.map((i) => (i.key !== ikey ? i : learnIt ? { ...i, productId: id, source: "learned", confidence: 1, justLearned: true } : { ...i, productId: id })),
+    } : x);
+  };
+  const pickRetailer = (id: string) => {
+    if (!picker) return;
+    const d = drafts.find((x) => x.key === picker.dkey);
+    if (!d || d.kind === "answer") return;
+    const learnIt = !!d.retailerPhrase && d.retailerId !== id;
+    if (learnIt) {
+      s.learn("retailer", d.retailerPhrase, id);
+      toast(<span>🧠 {lang === "hi" ? "सीख लिया" : "Learned"}: “{d.retailerPhrase}” → {retailerById[id].name}</span>, "learn");
+    }
+    update(picker.dkey, (x) => {
+      if (x.kind === "answer") return x;
+      if (x.kind === "order") return { ...x, retailerId: id, retailerSource: learnIt ? "learned" : x.retailerSource };
+      return { ...x, retailerId: id };
+    });
+  };
+
+  const pickerDraft = picker ? drafts.find((d) => d.key === picker.dkey) : undefined;
+  const pickerItem = picker?.type === "product" && picker.ikey && pickerDraft?.kind === "order" ? pickerDraft.items.find((i) => i.key === picker.ikey) : undefined;
+
+  return (
+    <div className="space-y-4 pt-2">
+      {/* ---------- mic hero ---------- */}
+      <Card className="ruled relative overflow-hidden text-center">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-semibold text-ink-3">{t("voiceLang")}</span>
+          <div className="flex rounded-full border border-line bg-paper p-0.5 font-bold">
+            {(["hi-IN", "en-IN"] as const).map((v) => (
+              <button key={v} onClick={() => s.setVoiceLang(v)} aria-pressed={s.voiceLang === v} className={`rounded-full px-2.5 py-0.5 ${s.voiceLang === v ? "bg-ink text-white" : "text-ink-2"}`}>
+                {v === "hi-IN" ? "हिंदी / Hinglish" : "English"}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="relative mx-auto my-6 grid h-32 w-32 place-items-center">
+          {sr.listening && <><span className="mic-ring absolute inset-0 rounded-full bg-marigold/40" /><span className="mic-ring absolute inset-0 rounded-full bg-marigold/30 [animation-delay:0.5s]" /></>}
+          <button
+            onClick={micTap}
+            disabled={!sr.supported}
+            aria-label={sr.listening ? "Stop listening" : t("tapToSpeak")}
+            className={`relative grid h-28 w-28 place-items-center rounded-full text-white shadow-xl transition active:scale-95 disabled:opacity-40 ${sr.listening ? "bg-khata" : "bg-marigold hover:bg-saffron"}`}
+          >
+            <Icon name={sr.listening ? "stop" : "mic"} className="h-12 w-12" />
+          </button>
+        </div>
+        <p className="min-h-7 text-lg font-semibold">
+          {sr.listening ? (
+            <span className="inline-flex items-center gap-2">
+              <span className="wave inline-flex h-5 items-center gap-0.5">{[0, 1, 2, 3, 4].map((i) => <span key={i} className="h-5 w-1 rounded bg-marigold" />)}</span>
+              {phase === "confirm" ? t("sayHaan") : t("listening")}
+            </span>
+          ) : phase === "speaking" ? (
+            <span className="text-indigo">🔊 …</span>
+          ) : sr.supported ? t("tapToSpeak") : <span className="text-sm text-khata">{t("noMic")}</span>}
+        </p>
+        <p className="mt-1 min-h-6 text-ink-2">{sr.listening ? sr.interim : transcript && <>“{transcript}”</>}</p>
+        {sr.error && sr.error !== "unsupported" && <p className="mt-1 text-xs text-khata">Mic: {sr.error}</p>}
+      </Card>
+
+      {/* ---------- typed fallback ---------- */}
+      <form onSubmit={(e) => { e.preventDefault(); handleText(text); setText(""); }} className="flex gap-2">
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={t("orType")} className="min-w-0 flex-1 rounded-xl border border-line bg-card px-3 py-2.5 outline-none focus:border-marigold" aria-label={t("orType")} />
+        <button className="grid w-12 place-items-center rounded-xl bg-ink text-white" aria-label="Send"><Icon name="send" /></button>
+      </form>
+
+      {/* ---------- results ---------- */}
+      {drafts.map((d) => {
+        if (d.kind === "answer")
+          return (
+            <Card key={d.key} className="rise">
+              <div className="flex items-start gap-3">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-indigo/10 text-indigo"><Icon name={d.icon} /></span>
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold">{d.title}</p>
+                  <p className="text-ink-2">{d.text}</p>
+                  <div className="mt-2 flex gap-3 text-sm font-semibold">
+                    <button onClick={() => speak(d.text, lang)} className="inline-flex items-center gap-1 text-indigo"><Icon name="speaker" className="h-4 w-4" />{t("readAloud")}</button>
+                    {d.href && <Link href={d.href} className="inline-flex items-center gap-1 text-ink-2">{lang === "hi" ? "खोलिए" : "Open"}<Icon name="arrow" className="h-4 w-4" /></Link>}
+                  </div>
+                </div>
+              </div>
+            </Card>
+          );
+        if (d.kind === "payment") return <PaymentCard key={d.key} d={d} update={update} onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })} />;
+        return (
+          <OrderCard
+            key={d.key}
+            d={d}
+            update={update}
+            onPickRetailer={() => setPicker({ type: "retailer", dkey: d.key })}
+            onPickProduct={(ikey) => setPicker({ type: "product", dkey: d.key, ikey })}
+          />
+        );
+      })}
+
+      {pendingCount > 0 && (
+        <div className="sticky bottom-24 z-20 flex gap-2 rise">
+          <button onClick={cancelAll} className="flex-1 rounded-2xl border border-line bg-card py-3.5 font-bold text-ink-2">{t("cancel")}</button>
+          <button onClick={confirmAll} className="flex-[2] rounded-2xl bg-leaf py-3.5 text-lg font-bold text-white shadow-lg">
+            <span className="inline-flex items-center gap-2"><Icon name="check" />{t("confirm")}{pendingCount > 1 ? ` (${pendingCount})` : ""}</span>
+          </button>
+        </div>
+      )}
+
+      {/* ---------- examples ---------- */}
+      {!drafts.length && (
+        <div>
+          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-3">{t("tryThese")}</p>
+          <div className="flex flex-wrap gap-2">
+            {EXAMPLES.map((e) => (
+              <button key={e} onClick={() => handleText(e)} className="rounded-full border border-line bg-card px-3 py-1.5 text-left text-sm text-ink-2 hover:border-marigold hover:text-ink">
+                “{e}”
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {drafts.length > 0 && pendingCount === 0 && (
+        <button onClick={() => { setDrafts([]); setTranscript(""); }} className="w-full rounded-2xl border border-dashed border-line py-3 font-semibold text-ink-2">
+          + {t("newOrder")}
+        </button>
+      )}
+
+      <ProductPicker
+        open={picker?.type === "product"}
+        onClose={() => setPicker(null)}
+        onPick={pickProduct}
+        heard={pickerItem?.phrase}
+        suggestions={pickerItem?.alternatives ?? []}
+      />
+      <RetailerPicker
+        open={picker?.type === "retailer"}
+        onClose={() => setPicker(null)}
+        onPick={pickRetailer}
+        heard={pickerDraft && pickerDraft.kind !== "answer" ? pickerDraft.retailerPhrase : undefined}
+      />
+    </div>
+  );
+}
+
+function SourceBadge({ source, confidence, justLearned }: { source: Src; confidence: number; justLearned?: boolean }) {
+  const { t } = useT();
+  if (source === "learned") return <span className={justLearned ? "pop" : ""}><Badge tone="learn">🧠 {t("learned")}</Badge></span>;
+  if (source === "none") return <Badge tone="bad">? {t("notSure")}</Badge>;
+  if (source === "fuzzy" && confidence < 0.7) return <Badge tone="warn">{Math.round(confidence * 100)}%</Badge>;
+  return null;
+}
+
+function OrderCard({ d, update, onPickRetailer, onPickProduct }: {
+  d: DOrder; update: (key: string, fn: (d: Draft) => Draft) => void; onPickRetailer: () => void; onPickProduct: (ikey?: string) => void;
+}) {
+  const { t, lang } = useT();
+  const s = useStore();
+  const { productById, retailerById } = useMaps();
+  const r = d.retailerId ? retailerById[d.retailerId] : undefined;
+  const items = d.items.filter((i) => i.productId).map((i) => ({ productId: i.productId!, qty: i.qty, price: productById[i.productId!].price, gst: productById[i.productId!].gst }));
+  const tot = orderTotals({ items });
+  const saved = d.status === "saved";
+  const order = d.orderId ? s.orders.find((o) => o.id === d.orderId) : undefined;
+  const setQty = (ikey: string, delta: number) => update(d.key, (x) => x.kind === "order" ? { ...x, items: x.items.map((i) => (i.key === ikey ? { ...i, qty: Math.max(0.5, Math.round((i.qty + delta) * 2) / 2) } : i)) } : x);
+  const remove = (ikey: string) => update(d.key, (x) => x.kind === "order" ? { ...x, items: x.items.filter((i) => i.key !== ikey) } : x);
+
+  return (
+    <Card className={`rise ${d.status === "cancelled" ? "opacity-50" : ""} ${saved ? "border-leaf/40" : ""}`}>
+      <div className="mb-3 flex items-start justify-between gap-2">
+        <button disabled={d.status !== "pending"} onClick={onPickRetailer} className={`min-w-0 rounded-xl px-2 py-1 text-left -ml-2 ${!r ? "bg-khata-2" : "hover:bg-paper"}`}>
+          <span className="block text-xs font-semibold text-ink-3">{saved ? `✓ ${t("orderSaved")} · ${order?.invoiceNo ?? ""}` : t("newOrder")}</span>
+          <span className="flex items-center gap-2 text-lg font-bold">
+            {r ? (lang === "hi" ? r.nameHi : r.name) : <span className="text-khata">{t("unknownRetailer")}</span>}
+            {!saved && d.status === "pending" && <Icon name="edit" className="h-4 w-4 text-ink-3" />}
+          </span>
+          {d.retailerPhrase && <span className="block text-xs text-ink-3">{t("heard")}: “{d.retailerPhrase}” {d.retailerSource === "learned" && "🧠"}</span>}
+        </button>
+        {d.status === "cancelled" && <Badge tone="bad">{t("cancel")}</Badge>}
+      </div>
+
+      <ul className="divide-y divide-line">
+        {d.items.map((i) => {
+          const p = i.productId ? productById[i.productId] : undefined;
+          return (
+            <li key={i.key} className="flex items-center gap-2 py-2">
+              <button disabled={d.status !== "pending"} onClick={() => onPickProduct(i.key)} className={`min-w-0 flex-1 rounded-lg px-2 py-1 text-left -ml-2 ${!p ? "bg-khata-2" : "hover:bg-paper"}`}>
+                <span className="flex flex-wrap items-center gap-1.5 font-semibold">
+                  {p ? (lang === "hi" ? p.nameHi : p.name) : <span className="text-khata">{t("unknownProduct")}</span>}
+                  <SourceBadge source={i.source} confidence={i.confidence} justLearned={i.justLearned} />
+                </span>
+                <span className="block truncate text-xs text-ink-3">
+                  {i.phrase && <>“{i.phrase}” · </>}{p ? `${inr(p.price)}/${p.unit} · GST ${p.gst}%` : lang === "hi" ? "दबाकर चुनिए" : "tap to choose"}
+                </span>
+              </button>
+              {d.status === "pending" ? (
+                <div className="flex items-center gap-1">
+                  <button onClick={() => (i.qty <= 0.5 ? remove(i.key) : setQty(i.key, -1))} className="grid h-8 w-8 place-items-center rounded-full border border-line" aria-label="Less"><Icon name={i.qty <= 0.5 ? "x" : "minus"} className="h-4 w-4" /></button>
+                  <span className="w-12 text-center font-bold num">{i.qty}<span className="block text-[10px] font-medium text-ink-3">{p?.unit}</span></span>
+                  <button onClick={() => setQty(i.key, 1)} className="grid h-8 w-8 place-items-center rounded-full border border-line" aria-label="More"><Icon name="plus" className="h-4 w-4" /></button>
+                </div>
+              ) : (
+                <span className="font-semibold num">{i.qty} {p?.unit}</span>
+              )}
+              <span className="w-20 text-right text-sm font-semibold num">{p ? inr(lineTotals({ productId: p.id, qty: i.qty, price: p.price, gst: p.gst }).total) : "—"}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {d.status === "pending" && (
+        <button onClick={() => onPickProduct()} className="mt-1 text-sm font-semibold text-saffron">+ {t("addItem")}</button>
+      )}
+      <div className="mt-3 flex items-end justify-between border-t border-dashed border-line pt-3">
+        <span className="text-xs text-ink-3">{d.items.length} {t("items")} · GST {inr(tot.tax, 2)}</span>
+        <span className="text-right">
+          <span className="block text-xs text-ink-3">{t("total")} ({t("inclGst")})</span>
+          <span className="text-2xl font-extrabold num">{inr(tot.total)}</span>
+        </span>
+      </div>
+      {saved && order && r && (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Link href={`/invoice#${order.id}`} className="flex items-center justify-center gap-1.5 rounded-xl border border-line py-2.5 font-semibold"><Icon name="print" className="h-4 w-4" />{t("viewInvoice")}</Link>
+          <a
+            href={waLink(whatsappText(order, r, s.distributor, productById, retailerLedger(r.id, s.orders, s.payments, s.openings).balance, typeof window !== "undefined" ? window.location.origin : ""))}
+            target="_blank" rel="noreferrer"
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-[#1fa855] py-2.5 font-semibold text-white"
+          >
+            <Icon name="whatsapp" className="h-4 w-4" />WhatsApp
+          </a>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function PaymentCard({ d, update, onPickRetailer }: { d: DPayment; update: (key: string, fn: (d: Draft) => Draft) => void; onPickRetailer: () => void }) {
+  const { t, lang } = useT();
+  const s = useStore();
+  const { retailerById } = useMaps();
+  const r = d.retailerId ? retailerById[d.retailerId] : undefined;
+  const bal = r ? retailerLedger(r.id, s.orders, s.payments, s.openings).balance : 0;
+  const set = (patch: Partial<DPayment>) => update(d.key, (x) => (x.kind === "payment" ? { ...x, ...patch } : x));
+  return (
+    <Card className={`rise ${d.status === "cancelled" ? "opacity-50" : ""} ${d.status === "saved" ? "border-leaf/40" : ""}`}>
+      <div className="flex items-start gap-3">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-leaf-2 text-leaf"><Icon name="rupee" /></span>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold text-ink-3">{d.status === "saved" ? `✓ ${t("paymentSaved")}` : t("recordPayment")}</p>
+          <button disabled={d.status !== "pending"} onClick={onPickRetailer} className={`-ml-1 rounded-lg px-1 text-left text-lg font-bold ${!r ? "bg-khata-2 text-khata" : ""}`}>
+            {r ? (lang === "hi" ? r.nameHi : r.name) : t("unknownRetailer")}
+          </button>
+          {d.retailerPhrase && <p className="text-xs text-ink-3">{t("heard")}: “{d.retailerPhrase}”</p>}
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-2xl font-extrabold text-leaf">₹</span>
+            <input
+              disabled={d.status !== "pending"}
+              inputMode="numeric"
+              value={d.amount ?? ""}
+              onChange={(e) => set({ amount: Number(e.target.value.replace(/\D/g, "")) || null })}
+              className={`w-36 rounded-lg border px-2 py-1 text-2xl font-extrabold num outline-none ${!d.amount ? "border-khata bg-khata-2" : "border-line"}`}
+              aria-label={t("amount")}
+            />
+          </div>
+          <div className="mt-2 flex gap-1.5">
+            {(["cash", "upi", "cheque"] as const).map((m) => (
+              <button key={m} disabled={d.status !== "pending"} onClick={() => set({ mode: m })} className={`rounded-full border px-3 py-1 text-sm font-semibold ${d.mode === m ? "border-ink bg-ink text-white" : "border-line"}`}>
+                {m === "cash" ? (lang === "hi" ? "नकद" : "Cash") : m === "upi" ? "UPI" : lang === "hi" ? "चेक" : "Cheque"}
+              </button>
+            ))}
+          </div>
+          {r && <p className="mt-2 text-sm text-ink-2">{t("balance")}: <b className="num">{inr(bal)}</b>{d.status === "pending" && d.amount ? <> → <b className="num text-leaf">{inr(bal - d.amount)}</b></> : null}</p>}
+        </div>
+      </div>
+    </Card>
+  );
+}
