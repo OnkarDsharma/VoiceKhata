@@ -108,6 +108,7 @@ function Settings() {
   const s = useStore();
   const user = useCurrentUser();
   const integ = useIntegrations();
+  const stt = s.sttAuto && integ.stt ? "cloud" : s.sttEngine;
   const owner = can(user?.role, "settings");
   const router = useRouter();
   const field = (k: "name" | "owner" | "upi" | "address" | "city" | "pin", label: string) => (
@@ -129,9 +130,9 @@ function Settings() {
         <div className="pt-1">
           <p className="text-xs font-semibold text-ink-3">{L("आवाज़ पहचान", "Speech recognition")}</p>
           <div className="mt-1 flex flex-wrap gap-2 text-sm font-semibold">
-            <button onClick={() => s.setSttEngine("browser")} className={`rounded-full border px-3 py-1 ${s.sttEngine === "browser" ? "border-ink bg-ink text-white" : "border-line"}`}>{L("ब्राउज़र (मुफ़्त)", "Browser (free)")}</button>
-            <button onClick={() => s.setSttEngine("local")} className={`rounded-full border px-3 py-1 ${s.sttEngine === "local" ? "border-ink bg-ink text-white" : "border-line"}`}>{L("डिवाइस पर (मुफ़्त)", "On-device (free)")}</button>
-            <button disabled={!integ.stt} onClick={() => s.setSttEngine("cloud")} className={`rounded-full border px-3 py-1 disabled:opacity-40 ${s.sttEngine === "cloud" ? "border-ink bg-ink text-white" : "border-line"}`}>{integ.sttProvider === "gemini" ? "Gemini AI" : "Cloud AI"} {integ.stt ? "" : "(off)"}</button>
+            <button onClick={() => s.chooseSttEngine("browser")} className={`rounded-full border px-3 py-1 ${stt === "browser" ? "border-ink bg-ink text-white" : "border-line"}`}>{L("ब्राउज़र (मुफ़्त)", "Browser (free)")}</button>
+            <button onClick={() => s.chooseSttEngine("local")} className={`rounded-full border px-3 py-1 ${stt === "local" ? "border-ink bg-ink text-white" : "border-line"}`}>{L("डिवाइस पर (मुफ़्त)", "On-device (free)")}</button>
+            <button disabled={!integ.stt} onClick={() => s.chooseSttEngine("cloud")} className={`rounded-full border px-3 py-1 disabled:opacity-40 ${stt === "cloud" ? "border-ink bg-ink text-white" : "border-line"}`}>{integ.sttProvider === "gemini" ? "Gemini AI" : "Cloud AI"} {integ.stt ? "" : "(off)"}</button>
           </div>
         </div>
         <div className="pt-1">

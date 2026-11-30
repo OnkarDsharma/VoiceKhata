@@ -66,7 +66,17 @@ export default function OrderPage() {
   const s = useStore();
   const { productById, retailerById } = useMaps();
   const sr = useSpeechRecognition();
-  const cloud = useClipRecorder();
+  // Cloud speech (Gemini) is the default whenever the server has a key, unless the
+  // user picked another engine in Settings. If it fails this session (rate limit,
+  // offline), fall back to the free engines until the page is reopened.
+  const [cloudDown, setCloudDown] = useState(false);
+  const cloud = useClipRecorder({
+    onError: (eng) => {
+      if (eng !== "cloud" || !useStore.getState().sttAuto) return;
+      setCloudDown(true);
+      toast(useStore.getState().lang === "hi" ? "क्लाउड आवाज़ अभी नहीं चल रही — मुफ़्त आवाज़ पहचान पर चल रहे हैं। फिर से बोलिए" : "Cloud speech isn't working right now — using free speech recognition. Try again", "learn");
+    },
+  });
   const sl = s.replyLang; // language Khatu speaks in (independent of the screen language)
   const user = useCurrentUser();
   const startedAt = useRef<number | null>(null);
@@ -388,13 +398,14 @@ export default function OrderPage() {
   useEffect(() => () => stopSpeaking(), []);
 
 
-  const engine = s.sttEngine;
   const integ = useIntegrations();
+  const engine = s.sttAuto && integ.stt && !cloudDown ? "cloud" : s.sttEngine;
   const useCloud = engine !== "browser";
   const listening = sr.listening || cloud.recording;
   const micAvailable = useCloud || sr.supported;
-  const startClip = (eng: "cloud" | "local") =>
+  const startClip = (eng: "cloud" | "local") => {
     cloud.start(eng, useStore.getState().voiceLang, (txt) => { engineRef.current = eng; handleRef.current(txt); }, eng === "cloud" ? speechHints() : undefined);
+  };
 
   // Brave (and some Chromium builds) expose the Web Speech API but block Google's
   // servers, so it fails instantly with "network". Use on-device speech instead.

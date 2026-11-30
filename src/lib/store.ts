@@ -20,6 +20,8 @@ interface State {
   lang: Lang;
   voiceLang: "hi-IN" | "en-IN";
   sttEngine: "browser" | "cloud" | "local";
+  /** Use cloud speech (Gemini) whenever the server has it, until the user picks an engine in Settings. */
+  sttAuto: boolean;
   autoSpeak: boolean;
   /** Language Khatu speaks replies in — Hindi by default, even with an English screen */
   replyLang: Lang;
@@ -55,6 +57,8 @@ interface Actions {
   setLang(l: Lang): void;
   setVoiceLang(l: State["voiceLang"]): void;
   setSttEngine(e: State["sttEngine"]): void;
+  /** The user's own pick in Settings: turns off automatic cloud speech. */
+  chooseSttEngine(e: State["sttEngine"]): void;
   setAutoSpeak(v: boolean): void;
   setReplyLang(l: Lang): void;
   updateDistributor(d: Partial<Distributor>): void;
@@ -119,6 +123,7 @@ const initial = (): State => ({
   lang: "hi",
   voiceLang: "hi-IN",
   sttEngine: "browser",
+  sttAuto: true,
   autoSpeak: true,
   replyLang: "hi",
   distributor: DEFAULT_DISTRIBUTOR,
@@ -228,6 +233,7 @@ export const useStore = create<State & Actions>()(
         setLang: (lang) => set({ lang }),
         setVoiceLang: (voiceLang) => set({ voiceLang }),
         setSttEngine: (sttEngine) => set({ sttEngine }),
+        chooseSttEngine: (sttEngine) => set({ sttEngine, sttAuto: false }),
         setAutoSpeak: (autoSpeak) => set({ autoSpeak }),
         setReplyLang: (replyLang) => set({ replyLang }),
         updateDistributor: (d) => set({ distributor: { ...get().distributor, ...d } }),

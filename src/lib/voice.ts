@@ -427,7 +427,9 @@ export async function browserSpeechBlocked() {
  * Records with MediaRecorder; stops on tap, ~1.2 s of trailing silence, or
  * after 12 s; then transcribes with the chosen engine.
  */
-export function useClipRecorder() {
+export function useClipRecorder(opts?: { onError?: (engine: ClipEngine, message: string) => void }) {
+  const onErrorRef = useRef(opts?.onError);
+  useEffect(() => { onErrorRef.current = opts?.onError; });
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -483,7 +485,11 @@ export function useClipRecorder() {
         const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
         const text = engine === "cloud" ? await transcribeCloud(blob, lang, hints) : await transcribeLocal(blob, lang);
         if (text) onText(text); else setError("no-speech");
-      } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        setError(msg);
+        onErrorRef.current?.(engine, msg);
+      }
       finally { setBusy(false); setProgress(null); }
     };
     recRef.current = rec;
