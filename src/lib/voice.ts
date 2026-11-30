@@ -334,15 +334,34 @@ export const stopSpeaking = () => {
 
 // ---------------------------------------------------------------------------
 // Clip-based recognition: record a short clip, then transcribe it either on
-// the server (Sarvam AI, needs a key) or on the device (Whisper, free).
+// the server (Gemini or Sarvam AI, needs a key) or on the device (Whisper, free).
 // ---------------------------------------------------------------------------
 
 export type ClipEngine = "cloud" | "local";
 
-async function transcribeCloud(blob: Blob, lang: string) {
+/** 16 kHz mono 16-bit WAV: every cloud speech service accepts it, unlike webm/opus. */
+async function toWav(blob: Blob) {
+  const ctx = new AudioContext({ sampleRate: 16000 });
+  try {
+    const pcm = (await ctx.decodeAudioData(await blob.arrayBuffer())).getChannelData(0);
+    const view = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+    const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) view.setUint8(o + i, t.charCodeAt(i)); };
+    str(0, "RIFF"); view.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE");
+    str(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, 16000, true); view.setUint32(28, 32000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    str(36, "data"); view.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+    return new Blob([view], { type: "audio/wav" });
+  } finally { ctx.close().catch(() => {}); }
+}
+
+async function transcribeCloud(blob: Blob, lang: string, hints?: string[]) {
   const fd = new FormData();
-  fd.append("file", blob, "speech.webm");
+  const wav = await toWav(blob).catch(() => null);
+  if (wav) fd.append("file", wav, "speech.wav");
+  else fd.append("file", blob, "speech.webm");
   fd.append("language", lang);
+  if (hints?.length) fd.append("hints", hints.join("\n"));
   const res = await fetch("/api/stt", { method: "POST", body: fd });
   const json = await res.json();
   if (!res.ok) throw new Error(json.error ?? res.status);
@@ -424,7 +443,8 @@ export function useClipRecorder() {
 
   const stop = useCallback(() => { if (recRef.current?.state === "recording") recRef.current.stop(); }, []);
 
-  const start = useCallback(async (engine: ClipEngine, lang: string, onText: (t: string) => void) => {
+  /** `hints`: shop / product names that help the cloud engine spell them right. */
+  const start = useCallback(async (engine: ClipEngine, lang: string, onText: (t: string) => void, hints?: string[]) => {
     setError(null);
     if (engine === "local") warmLocalSpeech(); // download the model while the user speaks
     let stream: MediaStream;
@@ -461,7 +481,7 @@ export function useClipRecorder() {
       setBusy(true);
       try {
         const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
-        const text = engine === "cloud" ? await transcribeCloud(blob, lang) : await transcribeLocal(blob, lang);
+        const text = engine === "cloud" ? await transcribeCloud(blob, lang, hints) : await transcribeLocal(blob, lang);
         if (text) onText(text); else setError("no-speech");
       } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
       finally { setBusy(false); setProgress(null); }

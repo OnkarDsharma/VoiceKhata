@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useStore, type SyncRecord } from "./store";
 
-export interface Integrations { sync: boolean; stt: boolean; tts?: boolean; whatsapp: boolean; payments: boolean }
+export interface Integrations { sync: boolean; stt: boolean; sttProvider?: "gemini" | "sarvam" | null; tts?: boolean; whatsapp: boolean; payments: boolean }
 let integrations: Promise<Integrations> | null = null;
 const OFF: Integrations = { sync: false, stt: false, whatsapp: false, payments: false };
 

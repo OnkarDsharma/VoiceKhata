@@ -1,9 +1,12 @@
 import { configured, env, notConfigured } from "@/lib/server/env";
 
 /**
- * Production speech-to-text via Sarvam AI (Indian languages, code-mixed Hinglish).
- * Accepts multipart form-data: file=<audio blob>, language=hi-IN|en-IN|unknown.
- * The key stays on the server; the browser only sends audio.
+ * Cloud speech-to-text. Uses Google Gemini when GEMINI_API_KEY is set, and
+ * Sarvam AI when SARVAM_API_KEY is set. With both, Sarvam takes over if
+ * Gemini fails (for example when the free tier's rate limit is hit).
+ * Accepts multipart form-data: file=<audio blob>, language=hi-IN|en-IN|unknown,
+ * hints=<optional newline-separated shop / product names>.
+ * The keys stay on the server; the browser only sends audio.
  */
 export async function POST(req: Request) {
   if (!configured.stt) return notConfigured("Cloud speech");
@@ -11,14 +14,74 @@ export async function POST(req: Request) {
   const file = form?.get("file");
   if (!(file instanceof Blob) || file.size === 0) return Response.json({ error: "missing audio" }, { status: 400 });
   if (file.size > 8_000_000) return Response.json({ error: "audio too long" }, { status: 413 });
-  const lang = String(form?.get("language") ?? "hi-IN");
+  const raw = String(form?.get("language") ?? "hi-IN");
+  const lang = ["hi-IN", "en-IN", "unknown"].includes(raw) ? raw : "unknown";
+  const hints = String(form?.get("hints") ?? "").slice(0, 4000);
 
+  let geminiError: unknown = null;
+  if (env.geminiKey) {
+    try {
+      return Response.json({ transcript: await gemini(file, lang, hints), language: lang, provider: "gemini" });
+    } catch (e) {
+      geminiError = e instanceof Error ? e.message : e;
+      if (!env.sarvamKey) return Response.json({ error: "speech service error", detail: geminiError }, { status: 502 });
+    }
+  }
+
+  const res = await sarvam(file, lang);
+  if (!res.ok) return Response.json({ error: "speech service error", detail: res.detail, gemini: geminiError ?? undefined }, { status: 502 });
+  return Response.json({ transcript: res.transcript, language: res.language ?? lang, provider: "sarvam" });
+}
+
+const PROMPT = (lang: string, hints: string) => `You transcribe short voice notes from an Indian FMCG distributor's sales team.
+They speak Hindi, English or Hinglish (mixed) about orders, payments, dues and stock, e.g.
+"Sharma ji ko 10 peti Parle G aur 5 carton Maggi" or "Gupta store se 5000 cash mila".
+
+Rules:
+- Write exactly what was said. Do not translate, summarise, answer or add anything.
+- Write Hindi words in Roman letters (Hinglish), not Devanagari.
+- Write numbers and amounts as digits: "das peti" -> "10 peti", "paanch hazaar" -> "5000".
+- Keep fractions as spoken: "dedh", "dhai", "aadha", "sawa", "sadhe".
+- If there is no clear speech, return an empty transcript.
+${lang === "en-IN" ? "- The speaker mostly uses English.\n" : lang === "hi-IN" ? "- The speaker mostly uses Hindi / Hinglish.\n" : ""}${hints ? `\nNames that may come up (spell them this way when you hear them):\n${hints}\n` : ""}`;
+
+async function gemini(file: Blob, lang: string, hints: string) {
+  const audio = Buffer.from(await file.arrayBuffer()).toString("base64");
+  const mime = (file.type || "audio/wav").split(";")[0];
+  const model = env.geminiModel;
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0,
+    responseMimeType: "application/json",
+    responseSchema: { type: "OBJECT", properties: { transcript: { type: "STRING" } }, required: ["transcript"] },
+  };
+  // 2.5 Flash "thinks" by default, which only adds delay for plain transcription.
+  if (/^gemini-2\.5-flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST",
+    headers: { "x-goog-api-key": env.geminiKey!, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: audio } }, { text: PROMPT(lang, hints) }] }],
+      generationConfig,
+    }),
+    signal: AbortSignal.timeout(25_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+    error?: { message?: string; status?: string };
+  };
+  if (!res.ok) throw new Error(`gemini ${res.status}${json.error?.status ? ` ${json.error.status}` : ""}`);
+  const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+  try { return String((JSON.parse(text) as { transcript?: unknown }).transcript ?? "").trim(); }
+  catch { return text.trim(); }
+}
+
+async function sarvam(file: Blob, lang: string) {
   const out = new FormData();
-  out.append("file", file, "speech.webm");
+  out.append("file", file, file.type.includes("wav") ? "speech.wav" : "speech.webm");
   out.append("model", env.sarvamModel);
-  out.append("language_code", ["hi-IN", "en-IN", "unknown"].includes(lang) ? lang : "unknown");
+  out.append("language_code", lang);
   const res = await fetch("https://api.sarvam.ai/speech-to-text", { method: "POST", headers: { "api-subscription-key": env.sarvamKey! }, body: out });
   const json = (await res.json().catch(() => ({}))) as { transcript?: string; language_code?: string; error?: unknown };
-  if (!res.ok) return Response.json({ error: "speech service error", detail: json.error ?? res.status }, { status: 502 });
-  return Response.json({ transcript: json.transcript ?? "", language: json.language_code ?? lang });
+  return { ok: res.ok, detail: json.error ?? res.status, transcript: json.transcript ?? "", language: json.language_code };
 }

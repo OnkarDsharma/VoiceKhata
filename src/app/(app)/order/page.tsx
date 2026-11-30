@@ -16,6 +16,7 @@ import { duesReply, orderReadback, paymentReadback, stockReply } from "@/lib/rep
 import { whatsappText, waLink } from "@/lib/share";
 import { activeAliases, can, useCurrentUser, useMaps, useStore } from "@/lib/store";
 import { briefing } from "@/lib/domain";
+import { useIntegrations } from "@/lib/sync";
 import { browserSpeechBlocked, speak, stopSpeaking, useClipRecorder, useSpeechRecognition } from "@/lib/voice";
 import { outcomeLabel } from "@/lib/labels";
 
@@ -49,6 +50,16 @@ const ctxOf = (st: ReturnType<typeof useStore.getState>): Ctx => ({
 });
 const ORDINALS: Record<string, number> = { pehla: 0, pahla: 0, first: 0, ek: 0, "1": 0, pehle: 0, doosra: 1, dusra: 1, second: 1, do: 1, "2": 1, teesra: 2, tisra: 2, third: 2, teen: 2, "3": 2, chautha: 3, fourth: 3, char: 3, "4": 3 };
 
+
+/** Shop, owner and product names, so cloud speech spells them the way the catalogue does. */
+function speechHints() {
+  const st = useStore.getState();
+  const names = [
+    ...st.retailers.slice(0, 150).flatMap((r) => [r.name, r.owner]),
+    ...st.products.slice(0, 150).map((p) => p.name),
+  ];
+  return [...new Set(names.filter(Boolean))];
+}
 
 export default function OrderPage() {
   const { t, lang } = useT();
@@ -378,11 +389,12 @@ export default function OrderPage() {
 
 
   const engine = s.sttEngine;
+  const integ = useIntegrations();
   const useCloud = engine !== "browser";
   const listening = sr.listening || cloud.recording;
   const micAvailable = useCloud || sr.supported;
   const startClip = (eng: "cloud" | "local") =>
-    cloud.start(eng, useStore.getState().voiceLang, (txt) => { engineRef.current = eng; handleRef.current(txt); });
+    cloud.start(eng, useStore.getState().voiceLang, (txt) => { engineRef.current = eng; handleRef.current(txt); }, eng === "cloud" ? speechHints() : undefined);
 
   // Brave (and some Chromium builds) expose the Web Speech API but block Google's
   // servers, so it fails instantly with "network". Use on-device speech instead.
@@ -530,7 +542,7 @@ export default function OrderPage() {
           ) : micAvailable ? t("tapToSpeak") : <span className="text-sm text-khata">{t("noMic")}</span>}
         </p>
         <p className="mx-auto mt-2 min-h-6 max-w-xs text-sm leading-relaxed text-ink-2 line-clamp-3">{sr.listening ? sr.interim : transcript && <>“{transcript}”</>}</p>
-        {engine === "cloud" && <p className="text-[11px] font-semibold text-indigo">Sarvam AI · cloud speech</p>}
+        {engine === "cloud" && <p className="text-[11px] font-semibold text-indigo">{integ.sttProvider === "gemini" ? "Gemini AI" : "Sarvam AI"} · cloud speech</p>}
         {engine === "local" && <p className="text-[11px] font-semibold text-indigo">{lang === "hi" ? "फ़ोन/PC पर ही आवाज़ पहचान (मुफ़्त)" : "On-device speech (free, private)"}</p>}
         {(cloud.error || (sr.error && !["unsupported", "network"].includes(sr.error))) && (
           <p className="mt-1 text-xs text-khata">

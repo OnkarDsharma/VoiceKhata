@@ -22,7 +22,7 @@ Open http://localhost:3000. Speech recognition picks the best engine available:
 
 - **Chrome / Edge**: the browser's free Web Speech API (`hi-IN`). Fastest.
 - **Brave, Firefox, Safari**: these block or lack Google's speech service, so VoiceKhata switches automatically to **on-device Whisper** (free, private, runs in WebAssembly). The first use downloads a ~80 MB model, which is cached after that.
-- **Sarvam AI** (optional key): best accuracy for code-mixed Hindi, in any browser.
+- **Gemini** (optional, free key from Google AI Studio) or **Sarvam AI** (optional key): cloud speech with the best accuracy for code-mixed Hindi, in any browser. Pick *Gemini AI* / *Cloud AI* under More → Settings.
 
 Spoken replies (read-back, briefing, "kitna baaki") use the system voice when there is one (Windows, macOS, Android). Chrome and Brave on **Linux** have no voices, so VoiceKhata speaks with an **on-device Hindi/English voice** (Meta MMS-TTS, ~30 MB, cached), or with Sarvam's natural voice when `SARVAM_API_KEY` is set. Khatu speaks **Hindi by default**, even when the screen is in English. Change it under More → Settings → *Khatu speaks in*.
 
@@ -135,7 +135,7 @@ Everything below works with **no keys** on a single phone. Add the optional env 
 | **Proper GST invoices** | Inter-state supplies get **IGST** automatically. B2B/B2C detection from the retailer's GSTIN. **e-invoice JSON preparation/export** (IRP INV-01 v1.1 schema). *Not* registration: an IRN and signed QR come only from reporting to the IRP, which isn't integrated yet | – |
 | **Pilot metrics** | `/metrics`: % orders by voice, speak→invoice median (target < 2 min), accuracy without correction (target > 85%), team active today | – |
 | **Cloud sync (multi-phone)** | `/api/sync`: two-way, last-write-wins on `updatedAt`, incremental pulls by server time. Owner taps *Turn on cloud sync*, teammates join with a code/QR | Supabase |
-| **Production speech-to-text** | `/api/stt` → Sarvam AI (`saarika`) for code-mixed Hindi. Recorder with silence detection. Pick it under More → Settings | Sarvam |
+| **Production speech-to-text** | `/api/stt` → Gemini (audio in, Hinglish transcript out, with your shop and product names as spelling hints) or Sarvam AI (`saarika`) for code-mixed Hindi. Recorder with silence detection. Pick it under More → Settings | Sarvam |
 | **WhatsApp Business API** | `/api/whatsapp` sends bills to the retailer's number from the invoice screen (template support for outside the 24h window) | Meta |
 | **Payment links + reconciliation** | `/api/payments/link` creates a Razorpay link per bill. `/api/payments/webhook` verifies the signature and posts the payment into the ledger, and every phone picks it up on the next sync | Razorpay |
 
@@ -146,7 +146,7 @@ Demo PINs: **Rajesh (owner) 1111 · Amit (salesman) 2222 · Ravi (delivery) 3333
 Copy `.env.example` and set only the ones you need (locally in `.env.local`, or on Vercel → Settings → Environment Variables):
 
 1. **Supabase**: create a project, run [`supabase/schema.sql`](supabase/schema.sql) in the SQL editor, then set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The key stays on the server. RLS is on with no policies, so the public anon key can read nothing.
-2. **Sarvam AI**: set `SARVAM_API_KEY`.
+2. **Cloud speech**: set `GEMINI_API_KEY` (free at https://aistudio.google.com/apikey; optional `GEMINI_MODEL`, default `gemini-2.5-flash`) and/or `SARVAM_API_KEY`. With both, Gemini is used first and Sarvam takes over if Gemini fails. Sarvam's voice replies still need `SARVAM_API_KEY`.
 3. **WhatsApp Cloud API**: set `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`. Optionally set `WHATSAPP_TEMPLATE`, an approved template with one body variable.
 4. **Razorpay**: set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Then add a webhook to `https://<your-app>/api/payments/webhook` for `payment_link.paid` and set `RAZORPAY_WEBHOOK_SECRET`.
 

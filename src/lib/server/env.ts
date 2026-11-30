@@ -9,6 +9,8 @@ export const env = {
   supabaseKey: process.env.SUPABASE_SERVICE_ROLE_KEY,
   sarvamKey: process.env.SARVAM_API_KEY,
   sarvamModel: process.env.SARVAM_STT_MODEL ?? "saarika:v2.5",
+  geminiKey: process.env.GEMINI_API_KEY,
+  geminiModel: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
   waToken: process.env.WHATSAPP_TOKEN,
   waPhoneId: process.env.WHATSAPP_PHONE_NUMBER_ID,
   rzpKeyId: process.env.RAZORPAY_KEY_ID,
@@ -18,7 +20,9 @@ export const env = {
 
 export const configured = {
   sync: !!(env.supabaseUrl && env.supabaseKey),
-  stt: !!env.sarvamKey,
+  stt: !!(env.geminiKey || env.sarvamKey),
+  /** Which cloud speech service /api/stt uses first (a name, not a secret). */
+  sttProvider: env.geminiKey ? "gemini" : env.sarvamKey ? "sarvam" : null,
   tts: !!env.sarvamKey,
   whatsapp: !!(env.waToken && env.waPhoneId),
   payments: !!(env.rzpKeyId && env.rzpSecret),
