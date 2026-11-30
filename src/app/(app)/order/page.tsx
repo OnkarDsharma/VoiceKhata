@@ -197,6 +197,15 @@ export default function OrderPage() {
 
   // ---------- confirm / cancel ----------
   const pendingCount = drafts.filter((d) => "status" in d && d.status === "pending").length;
+  // phones: once Khatu has answered, shrink the mic hero and slide the answer into view
+  const compact = drafts.length > 0;
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const firstKey = drafts[0]?.key;
+  useEffect(() => {
+    if (!firstKey || window.matchMedia("(min-width: 1024px)").matches) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    resultsRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, [firstKey]);
   // running total of every pending bill, shown beside Confirm so it never scrolls out of view
   const pendingTotal = drafts.reduce((sum, d) => {
     if (d.kind !== "order" || d.status !== "pending") return sum;
@@ -477,7 +486,7 @@ export default function OrderPage() {
       <div aria-hidden className="voice-aura pointer-events-none absolute -inset-x-4 -top-4 bottom-0 -z-10 lg:-inset-x-10 lg:-top-6 lg:-bottom-10" />
       <div className="space-y-5 lg:min-h-0 lg:overflow-y-auto soft-scroll">
       {/* ---------- mic hero ---------- */}
-      <div className="glass ruled relative overflow-hidden rounded-3xl p-5 text-center">
+      <div className={`glass ruled relative overflow-hidden rounded-3xl p-5 text-center ${compact ? "max-lg:px-4 max-lg:py-3.5" : ""}`}>
         <div className="flex items-center justify-between text-xs">
           <span className="font-semibold text-ink-3">{t("voiceLang")}</span>
           <div className="flex rounded-full border border-line bg-paper p-0.5 font-bold">
@@ -488,21 +497,21 @@ export default function OrderPage() {
             ))}
           </div>
         </div>
-        <div className="my-4 flex items-center justify-center gap-5">
-          <Khatu state={mascot} size={104} />
-          <div className="relative grid h-28 w-28 place-items-center">
+        <div className={`my-4 flex items-center justify-center gap-5 ${compact ? "max-lg:my-2" : ""}`}>
+          <span className={compact ? "max-lg:[&_svg]:h-16 max-lg:[&_svg]:w-16" : ""}><Khatu state={mascot} size={104} /></span>
+          <div className={`relative grid h-28 w-28 place-items-center ${compact ? "max-lg:h-20 max-lg:w-20" : ""}`}>
             {listening && <><span className="mic-ring absolute inset-0 rounded-full bg-marigold/40" /><span className="mic-ring absolute inset-0 rounded-full bg-marigold/30 [animation-delay:0.5s]" /></>}
             <button
               onClick={micTap}
               disabled={!micAvailable || cloud.busy}
               aria-label={listening ? "Stop listening" : t("tapToSpeak")}
-              className={`relative grid h-24 w-24 place-items-center rounded-full text-white shadow-xl transition active:scale-95 disabled:opacity-40 ${listening ? "bg-khata" : "bg-marigold hover:bg-saffron"}`}
+              className={`relative grid h-24 w-24 place-items-center rounded-full text-white shadow-xl transition active:scale-95 disabled:opacity-40 ${compact ? "max-lg:h-16 max-lg:w-16" : ""} ${listening ? "bg-khata" : "bg-marigold hover:bg-saffron"}`}
             >
-              <Icon name={listening ? "stop" : "mic"} className="h-11 w-11" />
+              <Icon name={listening ? "stop" : "mic"} className={`h-11 w-11 ${compact ? "max-lg:h-8 max-lg:w-8" : ""}`} />
             </button>
           </div>
         </div>
-        <p className="min-h-7 text-lg font-semibold">
+        <p className={`min-h-7 text-lg font-semibold ${compact ? "max-lg:min-h-6 max-lg:text-base" : ""}`}>
           {listening ? (
             <span className="inline-flex items-center gap-2">
               <span className="wave inline-flex h-5 items-center gap-0.5">{[0, 1, 2, 3, 4].map((i) => <span key={i} className="h-5 w-1 rounded bg-marigold" />)}</span>
@@ -553,7 +562,7 @@ export default function OrderPage() {
       </div>
       </div>
 
-      <div className="mt-5 flex flex-col gap-4 lg:mt-0 lg:min-h-0">
+      <div ref={resultsRef} className="mt-5 flex scroll-mt-20 flex-col gap-4 lg:mt-0 lg:min-h-0">
       {!drafts.length && (
         <div className="hidden flex-1 flex-col items-center justify-center rounded-3xl border-2 border-dashed border-line/80 text-center text-ink-3 lg:flex">
           <Icon name="mic" className="h-10 w-10" />
@@ -615,14 +624,14 @@ export default function OrderPage() {
       </div>
 
       {pendingCount > 0 && (
-        <div className="glass rise sticky bottom-24 z-20 flex shrink-0 items-center gap-2 rounded-2xl p-2 lg:static">
+        <div className="glass rise sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-20 flex shrink-0 items-center gap-2 rounded-2xl p-2 max-lg:bg-white/85 max-lg:shadow-[0_12px_40px_-12px_rgb(29_38_59/0.35)] lg:static">
           {pendingTotal > 0 && (
             <span className="hidden shrink-0 px-3 lg:block">
               <span className="block text-[11px] font-medium uppercase tracking-wide text-ink-3">{t("total")} ({t("inclGst")})</span>
               <span className="text-xl font-extrabold leading-tight num">{inr(pendingTotal)}</span>
             </span>
           )}
-          <button onClick={cancelAll} className="flex-1 rounded-xl bg-card/70 py-3 font-bold text-ink-2 ring-1 ring-line transition hover:bg-card">{t("cancel")}</button>
+          <button onClick={cancelAll} className="flex-1 rounded-xl bg-card py-3 font-bold text-ink-2 ring-1 ring-line transition hover:bg-paper">{t("cancel")}</button>
           <button onClick={confirmAll} className="flex-[2] rounded-xl bg-leaf py-3 text-base font-bold text-white shadow-md transition hover:bg-leaf/90">
             <span className="inline-flex items-center gap-2"><Icon name="check" />{t("confirm")}{pendingCount > 1 ? ` (${pendingCount})` : ""}</span>
           </button>
@@ -694,7 +703,7 @@ function Understood({ drafts }: { drafts: Draft[] }) {
       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-indigo/10 text-lg" aria-hidden>🧠</span>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-bold text-ink">{L("Khatu ने समझा", "Khatu understood")}</p>
-        <p className="truncate text-xs text-ink-3">{bits.join(" · ")}</p>
+        <p className="line-clamp-2 text-xs leading-snug text-ink-3 lg:truncate">{bits.join(" · ")}</p>
       </div>
       <span className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold ${asks ? "bg-marigold-2 text-saffron ring-1 ring-marigold/30" : "bg-leaf-2 text-leaf ring-1 ring-leaf/20"}`}>
         {asks ? L(`${asks} सवाल`, `${asks} to check`) : L("जाँच के लिए तैयार", "Ready to review")}
@@ -1008,16 +1017,35 @@ function InsightCard({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
   return (
     <section className="rise flex flex-col overflow-hidden rounded-3xl bg-card shadow-[0_12px_32px_-18px_rgb(29_38_59/0.25)] ring-1 ring-line lg:max-h-full lg:min-h-0">
       {/* headline: what Khatu found, in one breath */}
-      <header className="flex shrink-0 items-start gap-4 px-5 pb-4 pt-5 sm:px-6 lg:pb-3.5">
-        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-indigo/10 text-xl" aria-hidden>📊</span>
+      <header className="flex shrink-0 items-start gap-3 px-4 pb-4 pt-4 sm:gap-4 sm:px-6 sm:pt-5 lg:pb-3.5">
+        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-indigo/10 text-lg sm:h-11 sm:w-11 sm:text-xl" aria-hidden>📊</span>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-indigo/70">{L("आपके असली हिसाब से", "From your live books")}</p>
-          <h3 className="mt-0.5 text-xl font-bold leading-snug text-ink">{a.title[lang]}</h3>
-          <p className="mt-1.5 max-w-prose text-[15px] leading-relaxed text-ink-2">{a.say[lang]}</p>
+          <h3 className="mt-0.5 text-lg font-bold leading-snug text-ink sm:text-xl">{a.title[lang]}</h3>
+          <p className="mt-1.5 max-w-prose text-[15px] leading-relaxed text-ink-2 max-sm:-ml-[3.25rem] max-sm:mt-3">{a.say[lang]}</p>
         </div>
       </header>
       {a.rows.length > 0 && (
-        <div className="soft-scroll min-h-0 flex-1 overflow-auto border-y border-line">
+        <ul className="divide-y divide-line/70 border-y border-line sm:hidden">
+          {a.rows.map((row, i) => (
+            <li key={i} className="px-4 py-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 text-[15px] font-semibold leading-snug text-ink">{row[0]}</span>
+                {row.length > 1 && <span className="shrink-0 text-[15px] font-bold num text-ink">{row[1]}</span>}
+              </div>
+              {row.length > 2 && (
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-ink-3">
+                  {row.slice(2).map((cell, j) => (
+                    <span key={j}><span className="text-ink-3/80">{a.columns[j + 2]?.[lang]}</span> <b className="font-semibold text-ink-2 num">{cell}</b></span>
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {a.rows.length > 0 && (
+        <div className="soft-scroll hidden min-h-0 flex-1 overflow-auto border-y border-line sm:block">
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-[1] bg-paper/95 text-left text-[11px] uppercase tracking-wide text-ink-3 backdrop-blur">
               <tr>{a.columns.map((c, i) => <th key={i} className={`py-2 font-semibold first:pl-5 last:pr-5 sm:first:pl-6 sm:last:pr-6 ${i ? "whitespace-nowrap pl-4 text-right" : "pr-2"}`}>{c[lang]}</th>)}</tr>
@@ -1030,7 +1058,7 @@ function InsightCard({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
           </table>
         </div>
       )}
-      <footer className="shrink-0 space-y-3 px-5 py-3.5 sm:px-6">
+      <footer className="shrink-0 space-y-3 px-4 py-4 sm:px-6 sm:py-3.5">
         <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => speak(a.say[s.replyLang], s.replyLang)} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-indigo/5 px-3.5 text-sm font-semibold text-indigo ring-1 ring-indigo/20 transition hover:bg-indigo/10"><Icon name="speaker" className="h-4 w-4" />{L("सुनाइए", "Read aloud")}</button>
           {a.action?.kind === "whatsapp" && (
@@ -1039,8 +1067,8 @@ function InsightCard({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
           {a.action?.kind === "link" && (
             <Link href={a.action.href} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold text-ink-2 ring-1 ring-line transition hover:bg-paper">{a.action.label[lang]}<Icon name="arrow" className="h-4 w-4" /></Link>
           )}
-          <details className="group ml-auto text-xs text-ink-3 open:basis-full open:ml-0">
-            <summary className="cursor-pointer list-none py-2 font-semibold hover:text-ink-2">
+          <details className="group basis-full text-xs text-ink-3 open:ml-0 sm:ml-auto sm:basis-auto sm:open:basis-full">
+            <summary className="cursor-pointer list-none py-1 font-semibold hover:text-ink-2 sm:py-2">
               <span className="inline-block transition group-open:rotate-90">›</span> {L("कैसे निकाला?", "How was this calculated?")}
             </summary>
             <p className="leading-relaxed">{a.how[lang]}</p>
@@ -1048,7 +1076,7 @@ function InsightCard({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
         </div>
         {a.follow.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-            <p className="mr-1 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-3">{L("आगे पूछिए", "Ask next")}</p>
+            <p className="mr-1 w-full text-[11px] sm:w-auto font-bold uppercase tracking-[0.08em] text-ink-3">{L("आगे पूछिए", "Ask next")}</p>
               {a.follow.map((f) => <button key={f} onClick={() => onAsk(f)} className="min-h-9 rounded-full bg-paper/80 px-3.5 text-left text-[13px] text-ink-2 ring-1 ring-line transition hover:text-ink hover:ring-marigold">{f}</button>)}
           </div>
         )}

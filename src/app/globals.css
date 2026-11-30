@@ -47,23 +47,26 @@ body { font-family: var(--font-sans); font-size: 15px; -webkit-tap-highlight-col
   background-image: repeating-linear-gradient(to bottom, transparent 0 27px, rgba(29, 36, 56, 0.06) 27px 28px);
 }
 
-/* frosted-glass surface — used sparingly (voice hero, summary bar, action bar) */
-.glass {
-  background-color: rgb(255 255 255 / 0.58);
-  -webkit-backdrop-filter: blur(18px) saturate(1.5);
-  backdrop-filter: blur(18px) saturate(1.5);
-  border: 1px solid rgb(255 255 255 / 0.75);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 12px 32px -16px rgb(29 38 59 / 0.22);
+/* in the components layer so Tailwind utilities (e.g. max-lg:bg-white/85) can still override */
+@layer components {
+  /* frosted-glass surface — used sparingly (voice hero, summary bar, action bar) */
+  .glass {
+    background-color: rgb(255 255 255 / 0.58);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+    backdrop-filter: blur(18px) saturate(1.5);
+    border: 1px solid rgb(255 255 255 / 0.75);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 12px 32px -16px rgb(29 38 59 / 0.22);
+  }
+  /* soft warm light behind the voice page so the glass has something to frost */
+  .voice-aura {
+    background:
+      radial-gradient(38rem 26rem at 12% 8%, rgb(233 138 25 / 0.16), transparent 70%),
+      radial-gradient(34rem 28rem at 92% 30%, rgb(47 61 143 / 0.10), transparent 70%),
+      radial-gradient(30rem 22rem at 40% 100%, rgb(21 115 71 / 0.07), transparent 70%);
+  }
+  /* thin, quiet scrollbars for panels that may overflow on very long results */
+  .soft-scroll { scrollbar-width: thin; scrollbar-color: rgb(29 38 59 / 0.18) transparent; }
 }
-/* soft warm light behind the voice page so the glass has something to frost */
-.voice-aura {
-  background:
-    radial-gradient(38rem 26rem at 12% 8%, rgb(233 138 25 / 0.16), transparent 70%),
-    radial-gradient(34rem 28rem at 92% 30%, rgb(47 61 143 / 0.10), transparent 70%),
-    radial-gradient(30rem 22rem at 40% 100%, rgb(21 115 71 / 0.07), transparent 70%);
-}
-/* thin, quiet scrollbars for panels that may overflow on very long results */
-.soft-scroll { scrollbar-width: thin; scrollbar-color: rgb(29 38 59 / 0.18) transparent; }
 
 @keyframes pulse-ring {
   0% { transform: scale(0.9); opacity: 0.55; }
