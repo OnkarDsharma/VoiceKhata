@@ -54,7 +54,10 @@ export function PinLock() {
   const users = allUsers.filter((u) => u.active);
   const login = useStore((s) => s.login);
   const mode = useStore((s) => s.mode);
-  const [who, setWho] = useState<User | null>(users.length === 1 ? users[0] : null);
+  const demoSwitch = useStore((s) => s.demoSwitch);
+  // demo shop: tapping a person opens the app straight away — no PIN
+  const pick = (u: User) => (mode === "demo" ? demoSwitch(u.id) : setWho(u));
+  const [who, setWho] = useState<User | null>(mode !== "demo" && users.length === 1 ? users[0] : null);
   const [pin, setPin] = useState("");
   const [bad, setBad] = useState(false);
 
@@ -77,7 +80,7 @@ export function PinLock() {
           <ul className="w-full max-w-xs space-y-2">
             {users.map((u) => (
               <li key={u.id}>
-                <button onClick={() => setWho(u)} className="flex w-full items-center gap-3 rounded-2xl border border-line bg-card p-3 text-left">
+                <button onClick={() => pick(u)} className="flex w-full items-center gap-3 rounded-2xl border border-line bg-card p-3 text-left">
                   <span className="grid h-10 w-10 place-items-center rounded-full bg-marigold-2 font-extrabold text-saffron">{u.name[0]}</span>
                   <span className="flex-1"><b className="block">{u.name}</b><span className="text-xs text-ink-3">{roleLabel(u.role, lang)}</span></span>
                   <Icon name="arrow" className="h-4 w-4 text-ink-3" />
@@ -85,7 +88,7 @@ export function PinLock() {
               </li>
             ))}
           </ul>
-          {mode === "demo" && <p className="text-xs text-ink-3">Demo PINs: Rajesh 1111 · Amit 2222 · Ravi 3333</p>}
+          {mode === "demo" && <p className="max-w-xs text-center text-xs text-ink-3">{lang === "hi" ? "डेमो: किसी पर भी दबाइए, PIN नहीं चाहिए" : "Demo: tap anyone to switch — no PIN needed"}</p>}
         </>
       ) : (
         <>

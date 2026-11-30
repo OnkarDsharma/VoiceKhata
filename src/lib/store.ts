@@ -62,6 +62,8 @@ interface Actions {
   addUser(name: string, role: Role, pin: string, phone?: string): User;
   updateUser(id: string, patch: Partial<Omit<User, "id" | "pinHash">> & { pin?: string }): void;
   login(id: string, pin: string): boolean;
+  /** Demo shop only: switch person with one tap, no PIN. Refused for a real (live) business. */
+  demoSwitch(id: string): boolean;
   logout(): void;
   // trade (amounts are immutable once written; corrections are voids + new entries)
   createOrder(retailerId: string, items: OrderItem[], source: Order["source"], transcript?: string, captureMs?: number, extra?: { terms?: Order["terms"]; urgent?: boolean }): Order;
@@ -248,6 +250,12 @@ export const useStore = create<State & Actions>()(
         login(id, pin) {
           const u = get().users.find((x) => x.id === id && x.active);
           if (!u || u.pinHash !== hashPin(id, pin)) return false;
+          set({ currentUserId: id });
+          return true;
+        },
+        demoSwitch(id) {
+          if (get().mode !== "demo") return false;
+          if (!get().users.some((x) => x.id === id && x.active)) return false;
           set({ currentUserId: id });
           return true;
         },

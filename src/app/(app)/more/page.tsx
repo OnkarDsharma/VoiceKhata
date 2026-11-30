@@ -46,8 +46,29 @@ export default function MorePage() {
           <p className="text-lg font-extrabold">{user?.name}</p>
           <p className="text-sm text-ink-3">{user && roleLabel(user.role, lang)} · {s.distributor.name}</p>
         </div>
-        <button onClick={() => s.logout()} className="flex items-center gap-1 rounded-full border border-line px-3 py-1.5 text-sm font-semibold"><Icon name="lock" className="h-4 w-4" />{L("बदलें", "Switch")}</button>
+        {s.mode !== "demo" && <button onClick={() => s.logout()} className="flex items-center gap-1 rounded-full border border-line px-3 py-1.5 text-sm font-semibold"><Icon name="lock" className="h-4 w-4" />{L("बदलें", "Switch")}</button>}
       </Card>
+
+      {/* demo shop: switch person with one tap — no PIN */}
+      {s.mode === "demo" && (
+        <Card>
+          <p className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-3">{L("डेमो में किसकी तरह देखें", "Try the demo as")}</p>
+          <div className="grid grid-cols-3 gap-2">
+            {s.users.filter((u) => u.active).map((u) => {
+              const me = u.id === user?.id;
+              return (
+                <button key={u.id} disabled={me} onClick={() => { s.demoSwitch(u.id); toast(L(`अब ${u.name} (${roleLabel(u.role, lang)})`, `Now using as ${u.name} (${roleLabel(u.role, lang)})`)); }}
+                  aria-pressed={me}
+                  className={`flex flex-col items-center gap-1 rounded-2xl px-2 py-3 text-center ring-1 transition ${me ? "bg-ink text-white ring-ink" : "bg-paper/60 ring-line hover:ring-marigold"}`}>
+                  <span className={`grid h-9 w-9 place-items-center rounded-full font-extrabold ${me ? "bg-white/15 text-white" : "bg-marigold-2 text-saffron"}`}>{u.name[0]}</span>
+                  <b className="text-sm leading-tight">{u.name}</b>
+                  <span className={`text-[11px] ${me ? "text-white/70" : "text-ink-3"}`}>{roleLabel(u.role, lang)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      )}
 
       <Card>
         <div className="flex items-center gap-3">
