@@ -154,10 +154,10 @@ function Settings() {
         </div>
         {owner && (
           <button
-            onClick={() => { if (confirm(L("सारा डेटा इस फ़ोन से हटाकर फिर से शुरू करें?", "Erase all data on this phone and start over?"))) { s.reset(); router.replace("/welcome"); } }}
+            onClick={() => { if (confirm(L("सारा डेटा इस फ़ोन से हटाकर फिर से शुरू करें?", "Erase all data on this phone and start over?"))) { s.startDemo(); router.replace("/"); } }}
             className="mt-2 w-full rounded-lg border border-khata/30 py-2 font-semibold text-khata"
           >
-            {s.mode === "demo" ? L("डेमो रीसेट / नया शुरू", "Reset demo / start over") : L("इस फ़ोन से सब हटाएँ", "Erase this phone")}
+            {s.mode === "demo" ? L("डेमो रीसेट करें", "Reset demo") : L("इस फ़ोन से सब हटाएँ", "Erase this phone")}
           </button>
         )}
       </div>

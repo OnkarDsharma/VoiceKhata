@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { useStore } from "@/lib/store";
@@ -12,10 +11,9 @@ import { Icon, Skeleton, useHydrated } from "./ui";
 const ROLE_LABEL = { owner: { hi: "मालिक", en: "Owner" }, salesman: { hi: "सेल्समैन", en: "Salesman" }, delivery: { hi: "डिलीवरी", en: "Delivery" } } as const;
 export const roleLabel = (r: User["role"], lang: "hi" | "en") => ROLE_LABEL[r][lang];
 
-/** Waits for local data, sends first-time visitors to onboarding, and locks the app behind a PIN. */
+/** Waits for local data, opens the demo shop on a first visit, and locks the app behind a PIN. */
 export function Gate({ children }: { children: ReactNode }) {
   const ready = useHydrated();
-  const router = useRouter();
   const onboarded = useStore((s) => s.onboarded);
   const currentUserId = useStore((s) => s.currentUserId);
   useSyncDaemon();
@@ -23,9 +21,10 @@ export function Gate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    if (!useStore.getState().onboarded) router.replace("/welcome");
+    // everything is the demo for now: a first visit opens the demo shop straight on Home
+    if (!useStore.getState().onboarded) useStore.getState().startDemo();
     else useStore.getState().ensureSeeded();
-  }, [ready, router]);
+  }, [ready]);
 
   if (!ready || !onboarded) return <Skeleton />;
   if (!currentUserId) return <PinLock />;

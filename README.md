@@ -126,7 +126,6 @@ Everything below works with **no keys** on a single phone. Add the optional env 
 
 | Phase 1 goal | What's built | Needs keys? |
 |---|---|---|
-| **Real accounts & onboarding** | `/welcome`: try the demo, **set up my business** (GSTIN validated with checksum, state read from the GSTIN, UPI ID, owner PIN), or **join my team** with a code | – |
 | **Roles** | Owner / Salesman / Delivery, each with its own 4-digit PIN and its own navigation. Salesmen can't see team, settings or metrics. Delivery staff can't book orders | – |
 | **Catalogue import** | `/import`: Excel, CSV and **Tally exports** (title rows skipped, columns auto-detected, mapping editable), or a **photo of a rate list** (Hindi + English OCR in the browser) | – |
 | **Field force** | `/visits`: the day's beat sorted by longest gap, follow-ups due, voice visit logs (*"Gupta ki dukan band thi"*, *"Verma ke yahan visit kiya, kal order denge"*) | – |
@@ -179,7 +178,6 @@ src/lib/importer.ts Excel / CSV / Tally / photo-OCR import with header detection
 src/lib/voice.ts    browser speech hook, Sarvam cloud recorder, TTS
 src/components/Khatu.tsx   the animated mascot (pure SVG + CSS, 7 states)
 src/app/(app)/      / · /order · /orders · /invoice · /dues · /stock · /visits · /deliveries · /import · /team · /metrics · /more
-src/app/welcome/    onboarding: demo · set up business · join team
 src/app/r/          retailer-facing bill page (data travels in the URL hash)
 src/app/api/        status · workspace · sync · stt · whatsapp · payments/link · payments/webhook
 supabase/schema.sql cloud tables
