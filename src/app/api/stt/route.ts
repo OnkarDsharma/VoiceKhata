@@ -47,23 +47,26 @@ ${lang === "en-IN" ? "- The speaker mostly uses English.\n" : lang === "hi-IN" ?
 
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
 
-// The model that last worked on this server instance. Google retires and
-// restricts model names over time, so on a 404 we ask which ones this key can use.
+// The model that last worked on this server instance. Google retires, restricts
+// and overloads model names over time, so when one fails we ask which ones this
+// key can use and try the next best.
 let workingModel: string | null = null;
+let modelList: { at: number; ids: string[] } | null = null;
 
-/** Best Flash model this key can call: the "latest" alias, else the newest stable Flash. */
-async function discoverModel(): Promise<string | null> {
-  const res = await fetch(`${GEMINI}/models?pageSize=1000`, { headers: { "x-goog-api-key": env.geminiKey! }, signal: AbortSignal.timeout(10_000) });
-  if (!res.ok) return null;
+/** Flash models this key can call, best first: "latest" aliases, then newest stable versions. */
+async function flashModels(): Promise<string[]> {
+  if (modelList && Date.now() - modelList.at < 3_600_000) return modelList.ids;
+  const res = await fetch(`${GEMINI}/models?pageSize=1000`, { headers: { "x-goog-api-key": env.geminiKey! }, signal: AbortSignal.timeout(8_000) });
+  if (!res.ok) return [];
   const { models = [] } = (await res.json().catch(() => ({}))) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
   const ids = models
     .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
     .map((m) => m.name.replace(/^models\//, ""))
     .filter((id) => /flash/.test(id) && !/image|tts|live|audio|embed|exp|thinking|robotics|computer/.test(id));
-  if (ids.includes("gemini-flash-latest")) return "gemini-flash-latest";
-  const version = (id: string) => Number(/gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? 0);
+  const version = (id: string) => (/-latest$/.test(id) ? 99 : Number(/gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? 0));
   const rank = (id: string) => version(id) * 10 - (/lite/.test(id) ? 3 : 0) - (/preview/.test(id) ? 1 : 0);
-  return ids.sort((a, b) => rank(b) - rank(a))[0] ?? null;
+  modelList = { at: Date.now(), ids: ids.sort((x, y) => rank(y) - rank(x)) };
+  return modelList.ids;
 }
 
 async function gemini(file: Blob, lang: string, hints: string) {
@@ -84,7 +87,7 @@ async function gemini(file: Blob, lang: string, hints: string) {
         contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: audio } }, { text: PROMPT(lang, hints) }] }],
         generationConfig,
       }),
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(15_000),
     });
     const json = (await res.json().catch(() => ({}))) as {
       candidates?: { content?: { parts?: { text?: string }[] } }[];
@@ -93,18 +96,25 @@ async function gemini(file: Blob, lang: string, hints: string) {
     return { res, json };
   };
 
+  // 404: name gone or restricted for this key. 429/500/503: rate limit or overload
+  // (common on the free tier for the newest model). Either way, try another model.
+  const retryable = (status: number) => status === 404 || status === 429 || status >= 500;
+  const tried: string[] = [];
   let model = workingModel ?? env.geminiModel;
   let { res, json } = await call(model);
-  if (res.status === 404) {
-    const found = await discoverModel().catch(() => null);
-    if (found && found !== model) {
-      console.warn(`[stt] Gemini model "${model}" is not available for this key; using "${found}". Set GEMINI_MODEL to pin one.`);
-      model = found;
+  tried.push(model);
+  if (retryable(res.status)) {
+    const others = (await flashModels().catch(() => [] as string[])).filter((id) => !tried.includes(id));
+    for (const next of others.slice(0, 3)) {
+      console.warn(`[stt] Gemini model "${model}" failed with ${res.status}; trying "${next}".`);
+      model = next;
       ({ res, json } = await call(model));
+      tried.push(model);
+      if (!retryable(res.status)) break;
     }
   }
   if (!res.ok) {
-    const msg = `gemini ${res.status}${json.error?.status ? ` ${json.error.status}` : ""} (${model})${json.error?.message ? `: ${json.error.message.slice(0, 200)}` : ""}`;
+    const msg = `gemini ${res.status}${json.error?.status ? ` ${json.error.status}` : ""} (${tried.join(" → ")})${json.error?.message ? `: ${json.error.message.slice(0, 200)}` : ""}`;
     console.error(`[stt] ${msg}`);
     throw new Error(msg);
   }
