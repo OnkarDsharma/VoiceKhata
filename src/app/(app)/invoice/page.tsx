@@ -106,23 +106,24 @@ export default function InvoicePage() {
           <span className="block text-xs">{L("रिकॉर्ड के लिए रखा गया है; उधार और स्टॉक में नहीं गिना जाता।", "Kept for the record; not counted in dues or stock.")}</span>
         </div>
       )}
-      <article className="print-sheet rounded-2xl border border-line bg-white p-4 text-[13px] shadow-sm">
+      <article className="print-sheet rounded-2xl border border-line bg-white p-4 text-sm leading-snug shadow-sm sm:text-[13px]">
         <header className="flex items-start justify-between gap-3 border-b-2 border-ink pb-3">
-          <div>
-            <h1 className="text-xl font-extrabold">{d.name}</h1>
+          <div className="min-w-0">
+            <h1 className="text-xl font-extrabold leading-tight">{d.name}</h1>
             <p className="text-ink-2">{d.address}</p>
             <p className="text-ink-2">{d.city} {d.pin}</p>
             <p className="text-ink-2">GSTIN: <span className="font-mono">{d.gstin}</span>{s.mode === "demo" && <span className="text-[10px] text-ink-3"> (demo)</span>}</p>
           </div>
-          <div className="text-right">
+          <div className="shrink-0 text-right">
             <p className="text-xs font-bold uppercase tracking-wider text-saffron">Tax Invoice</p>
             <p className="whitespace-nowrap font-mono text-xs font-bold">{order.invoiceNo}</p>
-            <p className="text-ink-2">{date.toLocaleDateString("en-IN")} {date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</p>
+            <p className="mt-0.5 whitespace-nowrap text-ink-2">{date.toLocaleDateString("en-IN")}</p>
+            <p className="whitespace-nowrap text-xs text-ink-3">{date.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}</p>
           </div>
         </header>
 
-        <section className="grid grid-cols-2 gap-3 border-b border-line py-3">
-          <div>
+        <section className="grid grid-cols-[1fr_auto] gap-4 border-b border-line py-3">
+          <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase text-ink-3">Bill to</p>
             <p className="font-bold">{r.name}</p>
             <p className="text-ink-2">{r.owner}, {r.area}, {d.city}</p>
@@ -139,11 +140,11 @@ export default function InvoicePage() {
         <table className="w-full border-collapse">
           <thead>
             <tr className="border-b border-line text-left text-[11px] uppercase text-ink-3">
-              <th className="py-2 pr-1 font-bold">Item</th>
-              <th className="px-1 font-bold">HSN</th>
-              <th className="px-1 text-right font-bold">Qty</th>
-              <th className="px-1 text-right font-bold">Rate</th>
-              <th className="pl-1 text-right font-bold">Amount</th>
+              <th className="py-2 pr-2 font-bold">Item</th>
+              <th className="hidden px-2 font-bold sm:table-cell">HSN</th>
+              <th className="px-2 text-right font-bold">Qty</th>
+              <th className="px-2 text-right font-bold">Rate</th>
+              <th className="pl-2 text-right font-bold">Amount</th>
             </tr>
           </thead>
           <tbody>
@@ -152,11 +153,11 @@ export default function InvoicePage() {
               const l = lineTotals(it);
               return (
                 <tr key={idx} className="border-b border-line/70 align-top">
-                  <td className="py-2 pr-1"><span className="font-semibold">{p?.name}</span><span className="block text-[11px] text-ink-3">{p?.pack} · GST {it.gst}%</span></td>
-                  <td className="px-1 font-mono text-[12px]">{p?.hsn}</td>
-                  <td className="px-1 text-right num">{it.qty} <span className="text-ink-3">{p?.unit}</span></td>
-                  <td className="px-1 text-right num">{inr(it.price, 2)}</td>
-                  <td className="pl-1 text-right font-semibold num">{inr(l.taxable, 2)}</td>
+                  <td className="py-2.5 pr-2"><span className="font-semibold">{p?.name}</span><span className="mt-0.5 block text-xs text-ink-3">{p?.pack} · GST {it.gst}%<span className="sm:hidden"> · HSN <span className="font-mono">{p?.hsn}</span></span></span></td>
+                  <td className="hidden px-2 py-2.5 font-mono text-[12px] sm:table-cell">{p?.hsn}</td>
+                  <td className="px-2 py-2.5 text-right num"><span className="whitespace-nowrap">{it.qty}</span><span className="block text-xs text-ink-3">{p?.unit}</span></td>
+                  <td className="whitespace-nowrap px-2 py-2.5 text-right num">{inr(it.price, 2)}</td>
+                  <td className="whitespace-nowrap py-2.5 pl-2 text-right font-semibold num">{inr(l.taxable, 2)}</td>
                 </tr>
               );
             })}
@@ -164,7 +165,7 @@ export default function InvoicePage() {
         </table>
 
         <section className="mt-3 flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-          <table className="self-start text-[11px]">
+          <table className="self-start text-xs">
             <thead><tr className="text-left text-ink-3"><th className="pr-2">HSN</th><th className="pr-2">Taxable</th>{inter ? <th>IGST</th> : <><th className="pr-2">CGST</th><th>SGST</th></>}</tr></thead>
             <tbody>
               {hsnSummary(order, productById).map((h) => (
@@ -172,7 +173,7 @@ export default function InvoicePage() {
               ))}
             </tbody>
           </table>
-          <dl className="ml-auto w-full max-w-60 space-y-0.5 text-right num">
+          <dl className="w-full space-y-1 text-right num sm:ml-auto sm:max-w-60">
             <div className="flex justify-between gap-4"><dt className="text-ink-2">Taxable</dt><dd>{inr(tot.taxable, 2)}</dd></div>
             {inter ? (
               <div className="flex justify-between gap-4"><dt className="text-ink-2">IGST</dt><dd>{inr(tot.igst, 2)}</dd></div>
@@ -186,13 +187,13 @@ export default function InvoicePage() {
             <div className="mt-1 flex justify-between gap-4 border-t-2 border-ink pt-1 text-base font-extrabold"><dt>Total</dt><dd>{inr(tot.total)}</dd></div>
           </dl>
         </section>
-        <p className="mt-2 text-[11px] text-ink-2">Rupees {words(tot.total)} only</p>
+        <p className="mt-3 text-xs text-ink-2">Rupees {words(tot.total)} only</p>
 
         <footer className="mt-4 flex items-center gap-4 border-t border-line pt-3">
-          <UpiQr link={upi} size={96} />
-          <div className="text-[12px]">
+          <div className="shrink-0"><UpiQr link={upi} size={96} /></div>
+          <div className="min-w-0 text-[13px]">
             <p className="font-bold">Scan to pay by UPI</p>
-            <p className="font-mono text-ink-2">{d.upi}</p>
+            <p className="break-all font-mono text-ink-2">{d.upi}</p>
             <p className="mt-1 text-ink-2">Total due incl. this bill: <b className="num">{inr(bal)}</b></p>
             <a href={upi} className="no-print mt-1 inline-block font-semibold text-indigo">Open UPI app →</a>
           </div>

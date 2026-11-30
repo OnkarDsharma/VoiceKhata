@@ -967,13 +967,13 @@ function InsightCard({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
       </div>
       {a.rows.length > 0 && (
         <div className="mt-3 overflow-x-auto border-y border-line">
-          <table className="w-full min-w-max text-sm">
+          <table className="w-full text-sm">
             <thead className="bg-paper/70 text-left text-xs text-ink-3">
-              <tr>{a.columns.map((c, i) => <th key={i} className={`px-4 py-2 font-semibold ${i ? "text-right" : ""}`}>{c[lang]}</th>)}</tr>
+              <tr>{a.columns.map((c, i) => <th key={i} className={`py-2 font-semibold first:pl-4 last:pr-4 ${i ? "whitespace-nowrap pl-3 text-right" : "pr-2"}`}>{c[lang]}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-line">
               {a.rows.map((row, i) => (
-                <tr key={i}>{row.map((cell, j) => <td key={j} className={`px-4 py-2 ${j ? "text-right num" : "font-medium"}`}>{cell}</td>)}</tr>
+                <tr key={i} className="align-top">{row.map((cell, j) => <td key={j} className={`py-2.5 leading-snug first:pl-4 last:pr-4 ${j ? "whitespace-nowrap pl-3 text-right num text-ink-2" : "pr-2 font-medium"}`}>{cell}</td>)}</tr>
               ))}
             </tbody>
           </table>
