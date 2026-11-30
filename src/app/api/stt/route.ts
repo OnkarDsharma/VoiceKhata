@@ -33,17 +33,16 @@ export async function POST(req: Request) {
   return Response.json({ transcript: res.transcript, language: res.language ?? lang, provider: "sarvam" });
 }
 
-const PROMPT = (lang: string, hints: string) => `You transcribe short voice notes from an Indian FMCG distributor's sales team.
-They speak Hindi, English or Hinglish (mixed) about orders, payments, dues and stock, e.g.
-"Sharma ji ko 10 peti Parle G aur 5 carton Maggi" or "Gupta store se 5000 cash mila".
+// No example sentences here on purpose: given a silent or noisy clip, Gemini
+// tends to "transcribe" an example from the prompt, which would create a fake order.
+const PROMPT = (lang: string, hints: string) => `Transcribe the attached audio clip: a short voice note from someone in an Indian distributor's sales team, usually about orders, payments, dues or stock, in Hindi, English or a mix of both.
 
 Rules:
-- Write exactly what was said. Do not translate, summarise, answer or add anything.
+- Write only words that are actually spoken in this clip. Never guess, complete, translate, summarise or answer.
+- If the clip is silence, noise, a beep or music, or the speech is unclear, return an empty transcript "".
 - Write Hindi words in Roman letters (Hinglish), not Devanagari.
-- Write numbers and amounts as digits: "das peti" -> "10 peti", "paanch hazaar" -> "5000".
-- Keep fractions as spoken: "dedh", "dhai", "aadha", "sawa", "sadhe".
-- If there is no clear speech, return an empty transcript.
-${lang === "en-IN" ? "- The speaker mostly uses English.\n" : lang === "hi-IN" ? "- The speaker mostly uses Hindi / Hinglish.\n" : ""}${hints ? `\nNames that may come up (spell them this way when you hear them):\n${hints}\n` : ""}`;
+- Write spoken numbers and amounts as digits (e.g. "das" -> 10, "paanch hazaar" -> 5000). Keep fraction words as spoken ("dedh", "dhai", "aadha", "sawa", "sadhe").
+${lang === "en-IN" ? "- The speaker mostly uses English.\n" : lang === "hi-IN" ? "- The speaker mostly uses Hindi / Hinglish.\n" : ""}${hints ? `\nSpelling list: shop, owner and product names this team uses. Use one of these spellings only when you clearly hear that name; never add a name that was not spoken.\n${hints}\n` : ""}`;
 
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
 
