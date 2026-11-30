@@ -46,7 +46,7 @@ const dict = {
   lastPaid: { hi: "आखिरी पेमेंट", en: "Last paid" },
   addItem: { hi: "सामान जोड़िए", en: "Add item" },
   newOrder: { hi: "नया ऑर्डर", en: "New order" },
-  print: { hi: "प्रिंट / PDF", en: "Print / PDF" },
+  print: { hi: "प्रिंट", en: "Print" },
   settings: { hi: "सेटिंग्स", en: "Settings" },
   resetDemo: { hi: "डेमो डेटा रीसेट", en: "Reset demo data" },
   voiceLang: { hi: "आवाज़ की भाषा", en: "Voice language" },

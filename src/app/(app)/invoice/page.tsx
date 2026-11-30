@@ -8,7 +8,8 @@ import { useT } from "@/lib/i18n";
 import { eInvoiceJson, isInterState, STATES } from "@/lib/gst";
 import { upiLink, whatsappText, waLink } from "@/lib/share";
 import { useIntegrations } from "@/lib/sync";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { canSharePdf, downloadFile, invoicePdf } from "@/lib/invoicePdf";
 import { toast } from "@/components/ui";
 import { can, useCurrentUser, useMaps, useStore } from "@/lib/store";
 import { useHash } from "@/lib/useHash";
@@ -37,6 +38,8 @@ export default function InvoicePage() {
   const me = useCurrentUser();
   const [payUrl, setPayUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const sheetRef = useRef<HTMLElement>(null);
+  const [shareable] = useState(canSharePdf);
   const order = s.orders.find((o) => o.id === id) ?? (id ? undefined : [...s.orders].sort((a, b) => b.createdAt - a.createdAt)[0]);
 
   if (!order) return <Card className="mt-4 text-center">Invoice not found. <Link href="/orders" className="font-semibold text-saffron">All bills →</Link></Card>;
@@ -64,6 +67,28 @@ export default function InvoicePage() {
     setBusy(null);
     if (res.ok && json.url) { setPayUrl(json.url); toast(L("पेमेंट लिंक बन गया", "Payment link created")); } else toast(`⚠ ${json.error ?? res.status}`, "warn");
   };
+  const makePdf = async (mode: "download" | "share") => {
+    if (!sheetRef.current) return;
+    setBusy(mode);
+    try {
+      const file = await invoicePdf(sheetRef.current, `${order.invoiceNo.replace(/\//g, "-")}-${r.name.replace(/[^\w]+/g, "-")}.pdf`);
+      if (mode === "share") {
+        try {
+          await navigator.share({ files: [file], title: `${d.name} · ${order.invoiceNo}`, text: L(`${r.name} का बिल — ${inr(tot.total)}`, `Bill for ${r.name} — ${inr(tot.total)}`) });
+          s.markShared(order.id);
+        } catch (e) {
+          if ((e as Error).name !== "AbortError") downloadFile(file);
+        }
+      } else {
+        downloadFile(file);
+        toast(L("PDF डाउनलोड हो गया", "PDF downloaded"));
+      }
+    } catch {
+      toast(L("PDF नहीं बन पाया — प्रिंट → PDF के रूप में सेव करें", "Couldn't make the PDF — use Print → Save as PDF"), "warn");
+    } finally {
+      setBusy(null);
+    }
+  };
   const sendBusiness = async () => {
     if (!s.workspace || !r.phone) return;
     setBusy("wa");
@@ -82,6 +107,14 @@ export default function InvoicePage() {
         <button onClick={() => window.print()} className="flex items-center justify-center gap-1.5 rounded-xl border border-line bg-card py-3 font-bold">
           <Icon name="print" className="h-5 w-5" />{t("print")}
         </button>
+        <button disabled={busy === "download"} onClick={() => makePdf("download")} className={`${shareable ? "" : "col-span-2 "}flex items-center justify-center gap-1.5 rounded-xl border border-line bg-card py-2.5 text-sm font-bold`}>
+          <Icon name="download" className="h-4 w-4" />{busy === "download" ? L("बन रहा है…", "Making PDF…") : L("PDF डाउनलोड", "Download PDF")}
+        </button>
+        {shareable && (
+          <button disabled={busy === "share"} onClick={() => makePdf("share")} className="flex items-center justify-center gap-1.5 rounded-xl border border-[#1fa855]/40 bg-card py-2.5 text-sm font-bold text-[#167a3e]">
+            <Icon name="send" className="h-4 w-4" />{busy === "share" ? L("बन रहा है…", "Making PDF…") : L("PDF भेजें", "Share PDF")}
+          </button>
+        )}
         {integ.payments && (
           payUrl
             ? <a href={payUrl} target="_blank" rel="noreferrer" className="col-span-2 truncate rounded-xl border border-indigo/30 bg-indigo/5 px-3 py-2.5 text-center text-sm font-semibold text-indigo">{payUrl}</a>
@@ -106,7 +139,7 @@ export default function InvoicePage() {
           <span className="block text-xs">{L("रिकॉर्ड के लिए रखा गया है; उधार और स्टॉक में नहीं गिना जाता।", "Kept for the record; not counted in dues or stock.")}</span>
         </div>
       )}
-      <article className="print-sheet rounded-2xl border border-line bg-white p-4 text-sm leading-snug shadow-sm sm:text-[13px]">
+      <article ref={sheetRef} className="print-sheet rounded-2xl border border-line bg-white p-4 text-sm leading-snug shadow-sm sm:text-[13px]">
         <header className="flex items-start justify-between gap-3 border-b-2 border-ink pb-3">
           <div className="min-w-0">
             <h1 className="text-xl font-extrabold leading-tight">{d.name}</h1>
