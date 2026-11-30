@@ -78,7 +78,15 @@ const FILLERS = new Set([
 const NEW_BILL_RE = /\b(bill|bil|invoice|parchi|challan)\b.*\b(ban[a-z]*|make|create|generate|likh[a-z]*|kaat[a-z]*|kat[a-z]*)\b|\b(make|create|generate|new|naya|nayi)\b.*\b(bill|bil|invoice)\b/;
 /** "kitne bill bane", "aakhri bill dikhao" — questions about bills already made */
 const BILL_QUESTION_RE = /\b(kitne|kitna|kitni|kaunse|kaunsa|kaun|dikhao|dikha|batao|show|last|akhri|pichhla|pichla|how many)\b/;
-const SHOP_NAME_WORDS = new Set(["trader", "traders", "tradars", "trading", "store", "stores", "kirana", "general", "mart", "provision", "provisions", "bhandar", "brothers", "bros", "dairy", "super", "supermart", "agency", "agencies", "enterprises", "and", "sons"]);
+const SHOP_NAME_WORDS = new Set([
+  "trader", "traders", "tradars", "trading", "store", "stores", "kirana", "general", "mart", "provision", "provisions", "bhandar", "brothers", "bros",
+  "dairy", "super", "supermart", "agency", "agencies", "enterprises", "and", "sons",
+  // as Hindi speech comes out after romanising (किराना → kiraanaa, ट्रेडर्स → tredars …), compared with aa → a folded
+  "tredar", "tredars", "janaral", "janral", "provizan", "bradars", "deyari", "deyaree", "supar", "ejensi", "ejensee", "stor",
+  // "Gupta Kirana ji", "Khan bhai", "Soni sahab": respect words after the name
+  "ji", "jee", "sahab", "saheb", "bhai", "bhaiya", "seth",
+]);
+const isShopNameWord = (w: string) => SHOP_NAME_WORDS.has(w) || SHOP_NAME_WORDS.has(w.replace(/aa+/g, "a"));
 const PAYMENT_WORDS = new Set(["diye", "diya", "di", "jama", "paid", "pay", "payment", "received", "mile", "mila", "mili", "chukaye", "chukaya", "bhare", "bhara", "aaye", "aaya", "aya", "gave", "given", "deposited", "deposit", "collected", "receive"]);
 /** "Sharma ke udhaar se 1000 kam karo" — knocking money off a shop's dues is a payment */
 const REDUCE_WORDS = new Set(["kam", "ghata", "ghatao", "ghatado", "ghatana", "deduct", "minus", "less", "reduce", "cut", "kaat", "kaato", "kato", "kaatna", "katna"]);
@@ -171,7 +179,7 @@ function findRetailer(clause: Token[], m: Matcher, strict: boolean): { ref: Reta
   }
   let end = best.end;
   // "Agrawal trader …": the rest of the shop's name, so "trader" isn't read as a product
-  while (end < clause.length && end - best.start < 5 && clause[end].t === "word" && SHOP_NAME_WORDS.has((clause[end] as { v: string }).v)) end++;
+  while (end < clause.length && end - best.start < 5 && clause[end].t === "word" && isShopNameWord((clause[end] as { v: string }).v)) end++;
   // "khan bhai ko", "gupta kirana ke liye": absorb words up to the marker
   if (markerIdx > 0 && end < markerIdx && markerIdx - end <= 2 && clause.slice(end, markerIdx).every((t) => t.t === "word")) end = markerIdx;
   if (clause[end] && clause[end].t === "word" && RETAILER_MARKERS.has((clause[end] as { v: string }).v)) end++;

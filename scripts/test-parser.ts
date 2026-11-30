@@ -32,6 +32,11 @@ interface Expect {
 }
 
 const C: [string, Expect][] = [
+  // ---- shop named in Hindi script: "किराना", "ट्रेडर्स", "जी" are part of the name, not products
+  ["गुप्ता किराना जी", { cat: "basic", kinds: ["order"], retailer: "r02", items: [] }],
+  ["अग्रवाल ट्रेडर्स", { cat: "basic", kinds: ["order"], retailer: "r05", items: [] }],
+  ["शर्मा जनरल स्टोर", { cat: "basic", kinds: ["order"], retailer: "r01", items: [] }],
+  ["एक विम बार, दो कोलगेट, तीन पारले जी", { cat: "basic", kinds: ["order"], items: [["vim", 1], ["colgate", 2], ["parleg-80", 3]] }],
   // ---- "bill banana": start a new bill, even with no shop or items yet
   ["Bill banana", { cat: "basic", kinds: ["order"], items: [] }],
   ["बिल बनाना है", { cat: "basic", kinds: ["order"], items: [] }],

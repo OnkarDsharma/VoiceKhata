@@ -309,7 +309,10 @@ export default function OrderPage() {
       const shop = waiting.retailerId
         ? { phrase: waiting.retailerPhrase, retailerId: waiting.retailerId, match: { id: waiting.retailerId, confidence: 1, source: "exact" as const, alternatives: [] } }
         : said!;
-      const filled = toDrafts(commands.map((c) => ({ ...c, retailer: shop, retailerInferred: !!waiting.retailerId })) as Command[]).filter((d): d is DOrder => d.kind === "order");
+      // Answering "which shop?" names the shop only: nothing goes on the bill until an item is said with its quantity
+      const shopAnswer = !waiting.retailerId;
+      const keep = (c: Command) => (c.kind === "order" && shopAnswer ? { ...c, items: c.items.filter((i) => !i.qtyGuessed || !!i.unitWord) } : c);
+      const filled = toDrafts(commands.map((c) => ({ ...keep(c), retailer: shop, retailerInferred: !!waiting.retailerId })) as Command[]).filter((d): d is DOrder => d.kind === "order");
       const first = filled[0];
       const merged: DOrder = {
         ...waiting,
