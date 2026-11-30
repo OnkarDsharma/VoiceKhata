@@ -34,6 +34,9 @@ interface Expect {
 const C: [string, Expect][] = [
   // ---- shop named in Hindi script: "किराना", "ट्रेडर्स", "जी" are part of the name, not products
   ["गुप्ता किराना जी", { cat: "basic", kinds: ["order"], retailer: "r02", items: [] }],
+  ["शर्मा जी की दुकान", { cat: "basic", kinds: ["order"], retailer: "r01", items: [] }],
+  ["शर्मा जी का दुकान", { cat: "basic", kinds: ["order"], retailer: "r01", items: [] }],
+  ["2 कोलगेट 1 विम बार इनका बिल बनाना है", { cat: "basic", kinds: ["order"], items: [["colgate", 2], ["vim", 1]] }],
   ["अग्रवाल ट्रेडर्स", { cat: "basic", kinds: ["order"], retailer: "r05", items: [] }],
   ["शर्मा जनरल स्टोर", { cat: "basic", kinds: ["order"], retailer: "r01", items: [] }],
   ["एक विम बार, दो कोलगेट, तीन पारले जी", { cat: "basic", kinds: ["order"], items: [["vim", 1], ["colgate", 2], ["parleg-80", 3]] }],

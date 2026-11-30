@@ -62,7 +62,7 @@ const UNITS = new Set([
   "packet", "packets", "pkt", "pack", "bag", "bags", "bori", "bora", "katta", "kattа", "crate", "crates", "case", "cases",
   "darjan", "dozen", "piece", "pieces", "pcs", "nag", "patti", "strip", "ladi", "unit", "units",
 ]);
-const FILLERS = new Set([
+const FILLER_SET = new Set([
   "ko", "ke", "liye", "ka", "ki", "ne", "order", "bhejo", "bhej", "bhejna", "bhejiye", "dena", "de", "dedo", "do", "dijiye",
   "chahiye", "likho", "likh", "lo", "daal", "dal", "karo", "kar", "please", "plz", "bhi", "wala", "wali", "wale", "vala", "vali",
   "hai", "hain", "the", "a", "an", "of", "for", "to", "send", "add", "aaj", "abhi", "jaldi", "mera", "humko", "unko", "inko",
@@ -72,10 +72,14 @@ const FILLERS = new Set([
   // "Agrawal ka bill banao" / "make a bill for Agrawal": asking for a bill, not naming a product
   "bill", "bil", "invoice", "challan", "parchi", "banao", "banaao", "banado", "banaado", "bana", "banaiye", "banaye", "banana", "banaana", "banaanaa", "banake", "banaa", "banaun", "banaaun", "banani", "banaani",
   "make", "create", "generate", "new", "naya", "nayi", "with", "containing", "items",
+  // "Sharma ji ki dukaan", "2 Colgate 1 Vim bar inka bill banana hai": the shop and "these", not products
+  "dukan", "dukkan", "shop", "inka", "inke", "inki", "iska", "iske", "iski", "unka", "unke", "unki", "karna", "karni", "maal", "mal", "saman",
 ]);
+/** Fillers, also as Hindi speech comes out after romanising (इनका → inakaa, दुकान → dukaan), compared with aa → a folded */
+const FILLERS = { has: (w: string) => FILLER_SET.has(w) || FILLER_SET.has(w.replace(/aa+/g, "a")) || FILLER_SET.has(w.replace(/aa+/g, "a").replace(/a(?=[kn][aei]?$)/, "")) };
 /** Words that finish a shop's name: "Agrawal trader", "Sharma general store", "Jain mart" */
 /** "bill banana hai", "bill banao", "naya bill", "make a bill" — after aa→a folding */
-const NEW_BILL_RE = /\b(bill|bil|invoice|parchi|challan)\b.*\b(ban[a-z]*|make|create|generate|likh[a-z]*|kaat[a-z]*|kat[a-z]*)\b|\b(make|create|generate|new|naya|nayi)\b.*\b(bill|bil|invoice)\b/;
+const NEW_BILL_RE = /\b(bill|bil|invoice|parchi|challan)\b.*\b(ban[a-z]*|bnan?[a-z]*|bnw[a-z]*|kar(na|ni|o|do|dijiye)|make|create|generate|likh[a-z]*|kaat[a-z]*|kat[a-z]*)\b|\b(make|create|generate|new|naya|nayi)\b.*\b(bill|bil|invoice)\b/;
 /** "kitne bill bane", "aakhri bill dikhao" — questions about bills already made */
 const BILL_QUESTION_RE = /\b(kitne|kitna|kitni|kaunse|kaunsa|kaun|dikhao|dikha|batao|show|last|akhri|pichhla|pichla|how many)\b/;
 const SHOP_NAME_WORDS = new Set([

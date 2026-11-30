@@ -159,7 +159,8 @@ export default function OrderPage() {
         if (ok.length) parts.push(orderReadback(d.retailerId ? rm[d.retailerId] : undefined, ok, sl));
         if (d.retailerId && !d.items.length) {
           const r = rm[d.retailerId];
-          parts.push(sl === "hi" ? `${r?.nameHi} का बिल बनाना है। किस माल का बिल बनाऊँ?` : `Bill for ${r?.name}. Which items should I add?`);
+          // "शर्मा जी की दुकान में कौन से माल का बिल बनाना है?" — no items suggested; the user says them
+          parts.push(sl === "hi" ? `${r?.nameHi.split(" ")[0]} जी की दुकान में कौन से माल का बिल बनाना है?` : `Bill for ${r?.name}. Which items, and how many?`);
         }
         for (const i of d.items.filter((x) => !x.productId)) {
           const opts = (i.ask ?? []).slice(0, 3).map((id) => (sl === "hi" ? pm[id]?.nameHi : pm[id]?.name)).filter(Boolean);
@@ -327,7 +328,9 @@ export default function OrderPage() {
     }
     setTranscript(txt);
     startedAt.current ??= Date.now();
-    const { commands } = parse(txt, matcher);
+    // A new bill starts empty: an item goes on it only when said with its quantity, so a stray word
+    // in the voice transcript never turns into a suggested product.
+    const commands = parse(txt, matcher).commands.map((c) => (c.kind === "order" && c.newBill ? { ...c, items: c.items.filter((i) => !i.qtyGuessed || !!i.unitWord) } : c));
     // "Agrawal ka bill banao" … "3 carton Vim bar": the items go on the bill that is waiting for them
     // "Bill banana" … "Gupta ji" … "ek Vim bar, do Colgate": each answer fills the bill that is waiting
     const waiting = drafts.find((d): d is DOrder => d.kind === "order" && d.status === "pending" && !d.items.length && !d.repeatOf);
@@ -338,9 +341,9 @@ export default function OrderPage() {
       const shop = waiting.retailerId
         ? { phrase: waiting.retailerPhrase, retailerId: waiting.retailerId, match: { id: waiting.retailerId, confidence: 1, source: "exact" as const, alternatives: [] } }
         : said!;
-      // Answering "which shop?" names the shop only: nothing goes on the bill until an item is said with its quantity
-      const shopAnswer = !waiting.retailerId;
-      const keep = (c: Command) => (c.kind === "order" && shopAnswer ? { ...c, items: c.items.filter((i) => !i.qtyGuessed || !!i.unitWord) } : c);
+      // Answering "which shop?" names the shop only,
+      // and an item goes on only when said with its quantity ("2 Colgate, 1 Vim bar"); otherwise it asks again
+      const keep = (c: Command) => (c.kind === "order" ? { ...c, items: c.items.filter((i) => !i.qtyGuessed || !!i.unitWord) } : c);
       const filled = toDrafts(commands.map((c) => ({ ...keep(c), retailer: shop, retailerInferred: !!waiting.retailerId })) as Command[]).filter((d): d is DOrder => d.kind === "order");
       const first = filled[0];
       const merged: DOrder = {
@@ -829,7 +832,7 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChoos
         {d.status === "pending" && !d.items.length && !d.repeatOf && (
           <li className="rounded-xl bg-marigold-2 px-3 py-2 text-sm text-saffron">
             {d.retailerId
-              ? (lang === "hi" ? "किस माल का बिल बनाऊँ? बोलिए — जैसे “एक विम बार, दो कोलगेट”" : "Which items? Say them — e.g. “ek Vim bar, do Colgate”")
+              ? (lang === "hi" ? "कौन से माल का बिल बनाना है? हर माल गिनती के साथ बोलिए" : "Which items? Say each one with how many")
               : (lang === "hi" ? "किस दुकान का बिल बनाऊँ? दुकान का नाम बोलिए" : "Which shop is the bill for? Say the shop's name")}
           </li>
         )}
