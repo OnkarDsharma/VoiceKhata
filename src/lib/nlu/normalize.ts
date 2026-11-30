@@ -137,9 +137,13 @@ export type Token = { t: "word"; v: string } | { t: "num"; v: number; raw: strin
 /** Everyday words that would otherwise canonicalise into a number ("saath" = with ≠ "sat" = 7) */
 const NOT_NUMBERS = new Set(["saath", "sath", "so", "tera", "teri", "chhota", "chat", "sat"]);
 
-function isNumberWord(w: string, prev?: string) {
+/** After "do", these mean it was "give": "Vim bar do", "Vim bar do na", "Vim bar do aur Maggi bhi" */
+const AFTER_DO_VERB = new Set(["na", "naa", "please", "plz", "ji", "bhai", "aur", "and", ",", "phir", "jaldi", "abhi", "dena", "zara"]);
+
+function isNumberWord(w: string, prev?: string, next?: string) {
   if (NOT_NUMBERS.has(w) && w !== "sat") return false;
   if (w === "do" && prev && DO_VERBS.has(prev)) return false;
+  if (w === "do" && (next === undefined || AFTER_DO_VERB.has(next))) return false;
   return lookup(SMALL, w) !== undefined || lookup(FRACTIONS, w) !== undefined || lookup(MODIFIERS, w) !== undefined || lookup(MULTIPLIERS, w) !== undefined || /^\d+(\.\d+)?k?$/.test(w);
 }
 
@@ -158,7 +162,7 @@ export function tokenize(roman: string): Token[] {
       i += 2; continue;
     }
     const prevWord = i > 0 ? words[i - 1] : undefined;
-    if (!isNumberWord(w, prevWord) || (w === "k" && !/^\d/.test(words[i - 1] ?? ""))) {
+    if (!isNumberWord(w, prevWord, words[i + 1]) || (w === "k" && !/^\d/.test(words[i - 1] ?? ""))) {
       out.push({ t: "word", v: w }); i++; continue;
     }
     // fold a run of number words
@@ -169,7 +173,7 @@ export function tokenize(roman: string): Token[] {
       const x = words[j];
       const xk = [SMALL, FRACTIONS, MODIFIERS, MULTIPLIERS].some((t) => x in t) ? x : canon(x);
       const p = j > 0 ? words[j - 1] : undefined;
-      if (!isNumberWord(x, p)) break;
+      if (!isNumberWord(x, p, words[j + 1])) break;
       if (x === "k" && !sawValue) break;
       if (xk in MODIFIERS) { mod = MODIFIERS[xk]; }
       else if (/^\d+(\.\d+)?k$/.test(x)) { total += parseFloat(x) * 1000; sawValue = true; }

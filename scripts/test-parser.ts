@@ -32,6 +32,15 @@ interface Expect {
 }
 
 const C: [string, Expect][] = [
+  // ---- asking for a bill: the shop's full name and "bill banao" are not products
+  ["Agrawal trader ka bill banao", { cat: "basic", kinds: ["order"], retailer: "r05", items: [] }],
+  ["Agrawal trader का bill बनाओ", { cat: "basic", kinds: ["order"], retailer: "r05", items: [] }],
+  ["Make a bill for Agrawal traders", { cat: "basic", kinds: ["order"], retailer: "r05", items: [] }],
+  ["Make a bill for Agrawal traders with 3 carton Vim bar", { cat: "basic", kinds: ["order"], retailer: "r05", items: [["vim", 3]] }],
+  ["Agrawal trader do Vim bar", { cat: "basic", kinds: ["order"], retailer: "r05", items: [["vim", 2]] }],
+  ["Agrawal traders ko Vim bar do", { cat: "basic", kinds: ["order"], retailer: "r05", items: [["vim", 1]] }],
+  ["Agrawal trader ka bill banao 2 carton Vim bar", { cat: "basic", kinds: ["order"], retailer: "r05", items: [["vim", 2]] }],
+  ["Sharma general store ko 5 maggi", { cat: "basic", kinds: ["order"], retailer: "r01", items: [["maggi", 5]] }],
   // ---- payments said many ways: all should knock the amount off the shop's dues
   ["Ramesh G paid 1,000 more today", { cat: "money", kinds: ["payment"], retailer: "r01", amount: 1000 }],
   ["Sharma ji ne aaj 1000 aur diye", { cat: "money", kinds: ["payment"], retailer: "r01", amount: 1000 }],

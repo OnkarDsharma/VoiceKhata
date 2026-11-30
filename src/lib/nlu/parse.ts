@@ -67,7 +67,12 @@ const FILLERS = new Set([
   "yahan", "pe", "par", "me", "mein", "se", "saath", "sath", "ek", "sir", "bhaiya", "haan", "ji", "bhai", "daalna", "dalna", "dalo", "daalo",
   "bhejna", "dena", "dijiye", "dedena", "rakhna", "rakho", "arre", "are", "suno", "sun", "accha", "acha", "toh", "to", "bhi", "aap", "zara",
   "ab", "now", "today", "more", "extra", "rupaye", "rupees", "rupee", "rs",
+  // "Agrawal ka bill banao" / "make a bill for Agrawal": asking for a bill, not naming a product
+  "bill", "bil", "invoice", "challan", "banao", "banaao", "banado", "banaado", "bana", "banaiye", "banaye", "banana", "banake", "banaa",
+  "make", "create", "generate", "new", "naya", "nayi", "with", "containing", "items",
 ]);
+/** Words that finish a shop's name: "Agrawal trader", "Sharma general store", "Jain mart" */
+const SHOP_NAME_WORDS = new Set(["trader", "traders", "tradars", "trading", "store", "stores", "kirana", "general", "mart", "provision", "provisions", "bhandar", "brothers", "bros", "dairy", "super", "supermart", "agency", "agencies", "enterprises", "and", "sons"]);
 const PAYMENT_WORDS = new Set(["diye", "diya", "di", "jama", "paid", "pay", "payment", "received", "mile", "mila", "mili", "chukaye", "chukaya", "bhare", "bhara", "aaye", "aaya", "aya", "gave", "given", "deposited", "deposit", "collected", "receive"]);
 /** "Sharma ke udhaar se 1000 kam karo" — knocking money off a shop's dues is a payment */
 const REDUCE_WORDS = new Set(["kam", "ghata", "ghatao", "ghatado", "ghatana", "deduct", "minus", "less", "reduce", "cut", "kaat", "kaato", "kato", "kaatna", "katna"]);
@@ -159,6 +164,8 @@ function findRetailer(clause: Token[], m: Matcher, strict: boolean): { ref: Reta
     return { ref: null, rest: clause, hadMarker: false };
   }
   let end = best.end;
+  // "Agrawal trader …": the rest of the shop's name, so "trader" isn't read as a product
+  while (end < clause.length && end - best.start < 5 && clause[end].t === "word" && SHOP_NAME_WORDS.has((clause[end] as { v: string }).v)) end++;
   // "khan bhai ko", "gupta kirana ke liye": absorb words up to the marker
   if (markerIdx > 0 && end < markerIdx && markerIdx - end <= 2 && clause.slice(end, markerIdx).every((t) => t.t === "word")) end = markerIdx;
   if (clause[end] && clause[end].t === "word" && RETAILER_MARKERS.has((clause[end] as { v: string }).v)) end++;
@@ -362,7 +369,17 @@ export function parse(text: string, m: Matcher): ParseResult {
       continue;
     }
     // --- order (default)
-    const { ref, rest, hadMarker } = findRetailer(clause, m, lastOrder !== null);
+    const found = findRetailer(clause, m, lastOrder !== null);
+    let { ref, rest } = found;
+    const { hadMarker } = found;
+    // "make a bill for Agrawal traders": the shop comes after "for"
+    if (!ref) {
+      const at = clause.findIndex((t) => t.t === "word" && (t.v === "for" || t.v === "to"));
+      if (at >= 0) {
+        const after = findRetailer(clause.slice(at + 1), m, true);
+        if (after.ref?.retailerId) { ref = after.ref; rest = [...clause.slice(0, at), ...after.rest]; }
+      }
+    }
     const repeat = REPEAT_RE.test(text);
     let items = repeat ? [] : extractItems(rest.filter((t) => !(t.t === "word" && PRONOUNS.has(t.v))), m);
     // chatter like "arre bhai suno": no shop, no quantity, only weak guesses → not an order
