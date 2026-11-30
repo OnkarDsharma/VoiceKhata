@@ -197,6 +197,15 @@ export default function OrderPage() {
 
   // ---------- confirm / cancel ----------
   const pendingCount = drafts.filter((d) => "status" in d && d.status === "pending").length;
+  // running total of every pending bill, shown beside Confirm so it never scrolls out of view
+  const pendingTotal = drafts.reduce((sum, d) => {
+    if (d.kind !== "order" || d.status !== "pending") return sum;
+    const items = d.items.flatMap((i) => {
+      const p = i.productId ? productById[i.productId] : undefined;
+      return p ? [{ productId: p.id, qty: i.qty, price: i.price ?? p.price, gst: p.gst }] : [];
+    });
+    return sum + orderTotals({ items }).total;
+  }, 0);
 
   const confirmAll = useCallback(() => {
     const st = useStore.getState();
@@ -464,10 +473,11 @@ export default function OrderPage() {
   const pickerItem = picker?.type === "product" && picker.ikey && pickerDraft?.kind === "order" ? pickerDraft.items.find((i) => i.key === picker.ikey) : undefined;
 
   return (
-    <div className="pt-2 lg:grid lg:grid-cols-[minmax(340px,400px)_1fr] lg:items-start lg:gap-8">
-      <div className="space-y-4 lg:sticky lg:top-6">
+    <div className="relative isolate pt-2 lg:grid lg:h-[calc(100dvh-4rem)] lg:grid-cols-[minmax(300px,350px)_1fr] lg:gap-7 lg:pt-0">
+      <div aria-hidden className="voice-aura pointer-events-none absolute -inset-x-4 -top-4 bottom-0 -z-10 lg:-inset-x-10 lg:-top-6 lg:-bottom-10" />
+      <div className="space-y-5 lg:min-h-0 lg:overflow-y-auto soft-scroll">
       {/* ---------- mic hero ---------- */}
-      <Card className="ruled relative overflow-hidden text-center">
+      <div className="glass ruled relative overflow-hidden rounded-3xl p-5 text-center">
         <div className="flex items-center justify-between text-xs">
           <span className="font-semibold text-ink-3">{t("voiceLang")}</span>
           <div className="flex rounded-full border border-line bg-paper p-0.5 font-bold">
@@ -510,7 +520,7 @@ export default function OrderPage() {
             <span className="text-indigo">🔊 …</span>
           ) : micAvailable ? t("tapToSpeak") : <span className="text-sm text-khata">{t("noMic")}</span>}
         </p>
-        <p className="mt-1 min-h-6 text-ink-2">{sr.listening ? sr.interim : transcript && <>“{transcript}”</>}</p>
+        <p className="mx-auto mt-2 min-h-6 max-w-xs text-sm leading-relaxed text-ink-2 line-clamp-3">{sr.listening ? sr.interim : transcript && <>“{transcript}”</>}</p>
         {engine === "cloud" && <p className="text-[11px] font-semibold text-indigo">Sarvam AI · cloud speech</p>}
         {engine === "local" && <p className="text-[11px] font-semibold text-indigo">{lang === "hi" ? "फ़ोन/PC पर ही आवाज़ पहचान (मुफ़्त)" : "On-device speech (free, private)"}</p>}
         {(cloud.error || (sr.error && !["unsupported", "network"].includes(sr.error))) && (
@@ -522,20 +532,20 @@ export default function OrderPage() {
           </p>
         )}
         {user && !can(user.role, "order") && <p className="mt-2 rounded-lg bg-marigold-2 px-2 py-1 text-xs text-saffron">{lang === "hi" ? "डिलीवरी मोड: डिलीवरी, पेमेंट और उधार बोल सकते हैं" : "Delivery mode: speak deliveries, payments and dues"}</p>}
-      </Card>
+      </div>
 
       {/* ---------- typed fallback ---------- */}
       <form onSubmit={(e) => { e.preventDefault(); handleText(text); setText(""); }} className="flex gap-2">
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={t("orType")} className="min-w-0 flex-1 rounded-xl border border-line bg-card px-3 py-2.5 outline-none focus:border-marigold" aria-label={t("orType")} />
-        <button className="grid w-12 place-items-center rounded-xl bg-ink text-white" aria-label="Send"><Icon name="send" /></button>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={t("orType")} className="min-w-0 flex-1 rounded-2xl border border-line bg-card/80 px-4 py-3 outline-none transition focus:border-marigold focus:bg-card" aria-label={t("orType")} />
+        <button className="grid w-12 place-items-center rounded-2xl bg-ink text-white transition hover:bg-ink/90" aria-label="Send"><Icon name="send" /></button>
       </form>
 
       {/* ---------- ask anything ---------- */}
       <div className={drafts.length ? "hidden lg:block" : ""}>
-        <p className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-3">{lang === "hi" ? "कुछ भी पूछिए" : "Ask anything"}</p>
+        <p className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-3">{lang === "hi" ? "कुछ भी पूछिए" : "Ask anything"}</p>
         <div className="flex flex-wrap gap-2">
           {SAMPLE_QUESTIONS.map((e) => (
-            <button key={e} onClick={() => handleText(e)} className="min-h-10 rounded-full bg-indigo/5 px-3 py-1.5 text-left text-sm text-indigo ring-1 ring-indigo/15 hover:ring-indigo/40">
+            <button key={e} onClick={() => handleText(e)} className="min-h-9 rounded-full bg-card/70 px-3.5 py-1.5 text-left text-[13px] leading-snug text-indigo ring-1 ring-indigo/15 transition hover:bg-card hover:ring-indigo/40">
               {e}
             </button>
           ))}
@@ -543,17 +553,18 @@ export default function OrderPage() {
       </div>
       </div>
 
-      <div className="mt-4 space-y-4 lg:mt-0">
+      <div className="mt-5 flex flex-col gap-4 lg:mt-0 lg:min-h-0">
       {!drafts.length && (
-        <div className="hidden min-h-[60vh] flex-col items-center justify-center rounded-3xl border-2 border-dashed border-line text-center text-ink-3 lg:flex">
+        <div className="hidden flex-1 flex-col items-center justify-center rounded-3xl border-2 border-dashed border-line/80 text-center text-ink-3 lg:flex">
           <Icon name="mic" className="h-10 w-10" />
-          <p className="mt-2 text-lg font-semibold">{lang === "hi" ? "बोलिए या लिखिए — कार्ड यहाँ दिखेंगे" : "Speak or type — cards appear here"}</p>
-          <p className="text-sm">{lang === "hi" ? "ऑर्डर, पेमेंट, डिलीवरी, विज़िट या सवाल" : "Orders, payments, deliveries, visits or questions"}</p>
+          <p className="mt-3 text-lg font-semibold text-ink-2">{lang === "hi" ? "बोलिए या लिखिए — कार्ड यहाँ दिखेंगे" : "Speak or type — cards appear here"}</p>
+          <p className="mt-1 text-sm">{lang === "hi" ? "ऑर्डर, पेमेंट, डिलीवरी, विज़िट या सवाल" : "Orders, payments, deliveries, visits or questions"}</p>
         </div>
       )}
       {/* ---------- what Khatu understood ---------- */}
       {drafts.some((d) => "status" in d) && <Understood drafts={drafts} />}
       {/* ---------- results ---------- */}
+      <div className={`soft-scroll flex flex-col gap-4 lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:pr-1 ${drafts.length ? "" : "hidden"}`}>
       {drafts.map((d) => {
         if (d.kind === "answer")
           return (
@@ -601,18 +612,25 @@ export default function OrderPage() {
           />
         );
       })}
+      </div>
 
       {pendingCount > 0 && (
-        <div className="sticky bottom-24 z-20 flex gap-2 rise lg:bottom-6">
-          <button onClick={cancelAll} className="flex-1 rounded-2xl border border-line bg-card py-3.5 font-bold text-ink-2">{t("cancel")}</button>
-          <button onClick={confirmAll} className="flex-[2] rounded-2xl bg-leaf py-3.5 text-lg font-bold text-white shadow-lg">
+        <div className="glass rise sticky bottom-24 z-20 flex shrink-0 items-center gap-2 rounded-2xl p-2 lg:static">
+          {pendingTotal > 0 && (
+            <span className="hidden shrink-0 px-3 lg:block">
+              <span className="block text-[11px] font-medium uppercase tracking-wide text-ink-3">{t("total")} ({t("inclGst")})</span>
+              <span className="text-xl font-extrabold leading-tight num">{inr(pendingTotal)}</span>
+            </span>
+          )}
+          <button onClick={cancelAll} className="flex-1 rounded-xl bg-card/70 py-3 font-bold text-ink-2 ring-1 ring-line transition hover:bg-card">{t("cancel")}</button>
+          <button onClick={confirmAll} className="flex-[2] rounded-xl bg-leaf py-3 text-base font-bold text-white shadow-md transition hover:bg-leaf/90">
             <span className="inline-flex items-center gap-2"><Icon name="check" />{t("confirm")}{pendingCount > 1 ? ` (${pendingCount})` : ""}</span>
           </button>
         </div>
       )}
 
       {drafts.length > 0 && pendingCount === 0 && (
-        <button onClick={() => { setDrafts([]); setTranscript(""); }} className="w-full rounded-2xl border border-dashed border-line py-3 font-semibold text-ink-2">
+        <button onClick={() => { setDrafts([]); setTranscript(""); }} className={`w-full shrink-0 rounded-2xl border border-dashed border-line bg-card/40 py-3 font-semibold text-ink-2 transition hover:bg-card/70 lg:py-2 lg:text-sm ${drafts.some((d) => "status" in d) ? "" : "lg:hidden"}`}>
           + {t("newOrder")}
         </button>
       )}
@@ -648,8 +666,8 @@ function ReasonLine({ r }: { r: Reason }) {
   const icon = { ok: "✓", warn: "!", bad: "✕", info: "i" }[r.tone];
   const cls = { ok: "text-leaf", warn: "text-saffron", bad: "text-khata", info: "text-indigo" }[r.tone];
   return (
-    <span className="flex items-start gap-1.5 text-xs leading-snug text-ink-2">
-      <span className={`mt-px grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full text-[9px] font-black ${cls} ring-1 ring-current`}>{icon}</span>
+    <span className="flex items-start gap-2 text-xs leading-relaxed text-ink-2">
+      <span className={`mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full text-[9px] font-black ${cls} ring-1 ring-current`}>{icon}</span>
       <span>{r.text[lang]}</span>
     </span>
   );
@@ -672,13 +690,13 @@ function Understood({ drafts }: { drafts: Draft[] }) {
     field && L(`${field} फ़ील्ड अपडेट`, `${field} field update${field > 1 ? "s" : ""}`),
   ].filter(Boolean);
   return (
-    <div className="rise flex items-center gap-3 rounded-2xl bg-ink px-4 py-3 text-white">
-      <span className="text-xl" aria-hidden>🧠</span>
+    <div className="glass rise flex shrink-0 items-center gap-3 rounded-2xl px-4 py-2.5">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-indigo/10 text-lg" aria-hidden>🧠</span>
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-bold">{L("Khatu ने समझा", "Khatu understood")}</p>
-        <p className="truncate text-xs opacity-80">{bits.join(" · ")}</p>
+        <p className="text-sm font-bold text-ink">{L("Khatu ने समझा", "Khatu understood")}</p>
+        <p className="truncate text-xs text-ink-3">{bits.join(" · ")}</p>
       </div>
-      <span className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${asks ? "bg-marigold text-white" : "bg-leaf text-white"}`}>
+      <span className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-bold ${asks ? "bg-marigold-2 text-saffron ring-1 ring-marigold/30" : "bg-leaf-2 text-leaf ring-1 ring-leaf/20"}`}>
         {asks ? L(`${asks} सवाल`, `${asks} to check`) : L("जाँच के लिए तैयार", "Ready to review")}
       </span>
     </div>
@@ -760,8 +778,8 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChoos
   const remove = (ikey: string) => update(d.key, (x) => x.kind === "order" ? { ...x, items: x.items.filter((i) => i.key !== ikey) } : x);
 
   return (
-    <Card className={`rise ${d.status === "cancelled" ? "opacity-50" : ""} ${saved ? "border-leaf/40" : ""}`}>
-      <div className="mb-3 flex items-start justify-between gap-2">
+    <Card className={`rise shrink-0 sm:px-6 sm:py-5 lg:pb-4 ${d.status === "cancelled" ? "opacity-50" : ""} ${saved ? "ring-leaf/40!" : ""}`}>
+      <div className="mb-2 flex items-start justify-between gap-2">
         <button disabled={d.status !== "pending"} onClick={onPickRetailer} className={`min-h-10 min-w-0 rounded-xl px-2 py-1 text-left -ml-2 ${!r ? "bg-khata-2" : "hover:bg-paper"}`}>
           <span className="block text-xs font-semibold text-ink-3">{saved ? `✓ ${t("orderSaved")} · ${order?.invoiceNo ?? ""}` : t("newOrder")}</span>
           <span className="flex items-center gap-2 text-lg font-bold">
@@ -795,19 +813,26 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChoos
         )}
         {d.items.map((i) => {
           const p = i.productId ? productById[i.productId] : undefined;
+          // "✓ name match" on every line is noise — the checks panel already says all matched
+          const notes = (i.reasons ?? []).filter((r) => r.tone !== "ok");
           return (
-            <li key={i.key} className="flex items-center gap-2 py-2">
-              <div className="min-w-0 flex-1">
-              <button disabled={d.status !== "pending"} onClick={() => onPickProduct(i.key)} className={`w-full rounded-lg px-2 py-1 text-left -ml-2 ${!p ? "bg-khata-2" : "hover:bg-paper"}`}>
-                <span className="flex flex-wrap items-center gap-1.5 font-semibold">
+            <li key={i.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 first:pt-0.5">
+              <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+              <button disabled={d.status !== "pending"} onClick={() => onPickProduct(i.key)} className={`w-full rounded-lg px-2 py-0.5 text-left -ml-2 transition ${!p ? "bg-khata-2" : "hover:bg-paper"}`}>
+                <span className="flex flex-wrap items-center gap-1.5 text-[15px] font-semibold leading-snug">
                   {p ? (lang === "hi" ? p.nameHi : p.name) : <span className="text-khata">{t("unknownProduct")}</span>}
                   <SourceBadge source={i.source} confidence={i.confidence} justLearned={i.justLearned} />
                 </span>
-                <span className="block truncate text-xs text-ink-3">
-                  {i.phrase && <>“{i.phrase}” · </>}{p ? `GST ${p.gst}%` : lang === "hi" ? "दबाकर चुनिए" : "tap to choose"}
-                </span>
               </button>
-              {p && <PriceEdit d={d} i={i} update={update} />}
+              <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-3">
+                {i.phrase && <span className="truncate">“{i.phrase}”</span>}
+                {i.phrase && <span aria-hidden className="text-line">•</span>}
+                {p ? <>
+                  <span>GST {p.gst}%</span>
+                  <span aria-hidden className="text-line">•</span>
+                  <PriceEdit d={d} i={i} update={update} />
+                </> : <span>{lang === "hi" ? "दबाकर चुनिए" : "tap to choose"}</span>}
+              </span>
               {d.status === "pending" && !p && i.ask && i.ask.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {i.ask.map((id) => productById[id] && (
@@ -817,20 +842,20 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChoos
                   ))}
                 </div>
               )}
-              {d.status === "pending" && i.reasons && i.reasons.length > 0 && (
-                <div className="mt-1 space-y-0.5">{i.reasons.map((r, n) => <ReasonLine key={n} r={r} />)}</div>
+              {d.status === "pending" && notes.length > 0 && (
+                <div className="mt-1.5 space-y-1">{notes.map((r, n) => <ReasonLine key={n} r={r} />)}</div>
               )}
               </div>
               {d.status === "pending" ? (
-                <div className="flex items-center gap-1">
-                  <button onClick={() => (i.qty <= 0.5 ? remove(i.key) : setQty(i.key, -1))} className="grid h-10 w-10 place-items-center rounded-full border border-line" aria-label="Less"><Icon name={i.qty <= 0.5 ? "x" : "minus"} className="h-4 w-4" /></button>
-                  <span className="w-12 text-center font-bold num">{i.qty}<span className="block text-[10px] font-medium text-ink-3">{p?.unit}</span></span>
-                  <button onClick={() => setQty(i.key, 1)} className="grid h-10 w-10 place-items-center rounded-full border border-line" aria-label="More"><Icon name="plus" className="h-4 w-4" /></button>
+                <div className="flex shrink-0 items-center rounded-full bg-paper/70 p-0.5 ring-1 ring-line">
+                  <button onClick={() => (i.qty <= 0.5 ? remove(i.key) : setQty(i.key, -1))} className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-card" aria-label="Less"><Icon name={i.qty <= 0.5 ? "x" : "minus"} className="h-4 w-4" /></button>
+                  <span className="w-12 text-center text-[15px] font-bold leading-tight num">{i.qty}<span className="block text-[10px] font-medium text-ink-3">{p?.unit}</span></span>
+                  <button onClick={() => setQty(i.key, 1)} className="grid h-9 w-9 place-items-center rounded-full transition hover:bg-card" aria-label="More"><Icon name="plus" className="h-4 w-4" /></button>
                 </div>
               ) : (
-                <span className="font-semibold num">{i.qty} {p?.unit}</span>
+                <span className="shrink-0 font-semibold num">{i.qty} {p?.unit}</span>
               )}
-              <span className="w-20 text-right text-sm font-semibold num">{p ? inr(lineTotals({ productId: p.id, qty: i.qty, price: i.price ?? p.price, gst: p.gst }).total) : "—"}</span>
+              <span className="ml-auto shrink-0 text-right text-[15px] font-semibold num sm:ml-0 sm:w-24">{p ? inr(lineTotals({ productId: p.id, qty: i.qty, price: i.price ?? p.price, gst: p.gst }).total) : "—"}</span>
             </li>
           );
         })}
@@ -845,16 +870,21 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChoos
         </div>
       )}
       {d.status === "pending" && (
-        <div className="mt-3 space-y-1 rounded-xl border border-line bg-paper/60 p-3">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-ink-3">{lang === "hi" ? "Khatu की जाँच" : "Khatu's checks"}</p>
-          {validateOrder(d.retailerId, d.items, ctxOf(s)).map((r, n) => <ReasonLine key={n} r={r} />)}
+        <div className="mt-3 rounded-xl bg-paper/70 px-4 py-3 ring-1 ring-line">
+          <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-3">{lang === "hi" ? "Khatu की जाँच" : "Khatu's checks"}</p>
+          <div className="flex flex-wrap gap-x-6 gap-y-1.5">
+            {validateOrder(d.retailerId, d.items, ctxOf(s)).map((r, n) => <ReasonLine key={n} r={r} />)}
+          </div>
         </div>
       )}
-      <div className="mt-3 flex items-end justify-between border-t border-dashed border-line pt-3">
-        <span className="text-xs text-ink-3">{d.items.length} {t("items")} · GST {inr(tot.tax, 2)}</span>
+      <div className={`mt-3 items-end justify-between gap-4 border-t border-dashed border-line pt-3 ${d.status === "pending" ? "flex lg:hidden" : "flex"}`}>
+        <span className="text-xs leading-relaxed text-ink-3">
+          <span className="block">{d.items.length} {t("items")}</span>
+          <span className="block">GST {inr(tot.tax, 2)}</span>
+        </span>
         <span className="text-right">
-          <span className="block text-xs text-ink-3">{t("total")} ({t("inclGst")})</span>
-          <span className="text-2xl font-extrabold num">{inr(tot.total)}</span>
+          <span className="block text-[11px] font-medium uppercase tracking-wide text-ink-3">{t("total")} ({t("inclGst")})</span>
+          <span className="text-[26px] font-extrabold leading-tight num">{inr(tot.total)}</span>
         </span>
       </div>
       {saved && order && r && (
@@ -881,7 +911,7 @@ function PaymentCard({ d, update, onPickRetailer, onChooseRetailer }: { d: DPaym
   const bal = r ? retailerLedger(r.id, s.orders, s.payments, s.openings).balance : 0;
   const set = (patch: Partial<DPayment>) => update(d.key, (x) => (x.kind === "payment" ? { ...x, ...patch } : x));
   return (
-    <Card className={`rise ${d.status === "cancelled" ? "opacity-50" : ""} ${d.status === "saved" ? "border-leaf/40" : ""}`}>
+    <Card className={`rise ${d.status === "cancelled" ? "opacity-50" : ""} ${d.status === "saved" ? "ring-leaf/40!" : ""}`}>
       <div className="flex items-start gap-3">
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-leaf-2 text-leaf"><Icon name="rupee" /></span>
         <div className="min-w-0 flex-1">
@@ -942,7 +972,7 @@ function FieldCard({ d, update, onPickRetailer }: { d: DVisit | DDelivery; updat
   const order = d.kind === "delivery" && d.orderId ? s.orders.find((o) => o.id === d.orderId) : undefined;
   const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
   return (
-    <Card className={`rise ${d.status === "cancelled" ? "opacity-50" : ""} ${d.status === "saved" ? "border-leaf/40" : ""}`}>
+    <Card className={`rise ${d.status === "cancelled" ? "opacity-50" : ""} ${d.status === "saved" ? "ring-leaf/40!" : ""}`}>
       <div className="flex items-start gap-3">
         <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-full ${d.kind === "visit" ? "bg-indigo/10 text-indigo" : "bg-marigold-2 text-saffron"}`}><Icon name={d.kind === "visit" ? "map" : "truck"} /></span>
         <div className="min-w-0 flex-1">
@@ -976,49 +1006,53 @@ function InsightCard({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
   const s = useStore();
   const L = (hi: string, en: string) => (lang === "hi" ? hi : en);
   return (
-    <section className="rise overflow-hidden rounded-2xl bg-card ring-1 ring-line">
-      <div className="flex items-start gap-3 px-4 pt-4">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-indigo/10 text-lg" aria-hidden>📊</span>
+    <section className="rise flex flex-col overflow-hidden rounded-3xl bg-card shadow-[0_12px_32px_-18px_rgb(29_38_59/0.25)] ring-1 ring-line lg:max-h-full lg:min-h-0">
+      {/* headline: what Khatu found, in one breath */}
+      <header className="flex shrink-0 items-start gap-4 px-5 pb-4 pt-5 sm:px-6 lg:pb-3.5">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-indigo/10 text-xl" aria-hidden>📊</span>
         <div className="min-w-0 flex-1">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-ink-3">{L("आपके असली हिसाब से", "From your live books")}</p>
-          <h3 className="text-lg font-bold leading-snug">{a.title[lang]}</h3>
-          <p className="mt-1 text-[15px] leading-relaxed text-ink-2">{a.say[lang]}</p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-indigo/70">{L("आपके असली हिसाब से", "From your live books")}</p>
+          <h3 className="mt-0.5 text-xl font-bold leading-snug text-ink">{a.title[lang]}</h3>
+          <p className="mt-1.5 max-w-prose text-[15px] leading-relaxed text-ink-2">{a.say[lang]}</p>
         </div>
-      </div>
+      </header>
       {a.rows.length > 0 && (
-        <div className="mt-3 overflow-x-auto border-y border-line">
+        <div className="soft-scroll min-h-0 flex-1 overflow-auto border-y border-line">
           <table className="w-full text-sm">
-            <thead className="bg-paper/70 text-left text-xs text-ink-3">
-              <tr>{a.columns.map((c, i) => <th key={i} className={`py-2 font-semibold first:pl-4 last:pr-4 ${i ? "whitespace-nowrap pl-3 text-right" : "pr-2"}`}>{c[lang]}</th>)}</tr>
+            <thead className="sticky top-0 z-[1] bg-paper/95 text-left text-[11px] uppercase tracking-wide text-ink-3 backdrop-blur">
+              <tr>{a.columns.map((c, i) => <th key={i} className={`py-2 font-semibold first:pl-5 last:pr-5 sm:first:pl-6 sm:last:pr-6 ${i ? "whitespace-nowrap pl-4 text-right" : "pr-2"}`}>{c[lang]}</th>)}</tr>
             </thead>
-            <tbody className="divide-y divide-line">
+            <tbody className="divide-y divide-line/70">
               {a.rows.map((row, i) => (
-                <tr key={i} className="align-top">{row.map((cell, j) => <td key={j} className={`py-2.5 leading-snug first:pl-4 last:pr-4 ${j ? "whitespace-nowrap pl-3 text-right num text-ink-2" : "pr-2 font-medium"}`}>{cell}</td>)}</tr>
+                <tr key={i} className="align-top transition-colors hover:bg-paper/50">{row.map((cell, j) => <td key={j} className={`py-2 leading-snug first:pl-5 last:pr-5 sm:first:pl-6 sm:last:pr-6 ${j ? "whitespace-nowrap pl-4 text-right num text-ink-2" : "pr-2 font-medium text-ink"}`}>{cell}</td>)}</tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      <div className="space-y-3 px-4 py-3">
-        <p className="text-xs text-ink-3"><b>{L("कैसे निकाला:", "How this was calculated:")}</b> {a.how[lang]}</p>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={() => speak(a.say[s.replyLang], s.replyLang)} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-indigo ring-1 ring-indigo/20"><Icon name="speaker" className="h-4 w-4" />{L("सुनाइए", "Read aloud")}</button>
+      <footer className="shrink-0 space-y-3 px-5 py-3.5 sm:px-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={() => speak(a.say[s.replyLang], s.replyLang)} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-indigo/5 px-3.5 text-sm font-semibold text-indigo ring-1 ring-indigo/20 transition hover:bg-indigo/10"><Icon name="speaker" className="h-4 w-4" />{L("सुनाइए", "Read aloud")}</button>
           {a.action?.kind === "whatsapp" && (
-            <a href={waLink(a.action.text)} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#1fa855] px-3 text-sm font-semibold text-white"><Icon name="whatsapp" className="h-4 w-4" />{a.action.label[lang]}</a>
+            <a href={waLink(a.action.text)} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#1fa855] px-3.5 text-sm font-semibold text-white"><Icon name="whatsapp" className="h-4 w-4" />{a.action.label[lang]}</a>
           )}
           {a.action?.kind === "link" && (
-            <Link href={a.action.href} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-ink-2 ring-1 ring-line">{a.action.label[lang]}<Icon name="arrow" className="h-4 w-4" /></Link>
+            <Link href={a.action.href} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3.5 text-sm font-semibold text-ink-2 ring-1 ring-line transition hover:bg-paper">{a.action.label[lang]}<Icon name="arrow" className="h-4 w-4" /></Link>
           )}
+          <details className="group ml-auto text-xs text-ink-3 open:basis-full open:ml-0">
+            <summary className="cursor-pointer list-none py-2 font-semibold hover:text-ink-2">
+              <span className="inline-block transition group-open:rotate-90">›</span> {L("कैसे निकाला?", "How was this calculated?")}
+            </summary>
+            <p className="leading-relaxed">{a.how[lang]}</p>
+          </details>
         </div>
         {a.follow.length > 0 && (
-          <div>
-            <p className="mb-1 text-xs font-semibold text-ink-3">{L("आगे पूछिए", "Ask next")}</p>
-            <div className="flex flex-wrap gap-1.5">
-              {a.follow.map((f) => <button key={f} onClick={() => onAsk(f)} className="min-h-10 rounded-full bg-paper px-3 text-left text-sm ring-1 ring-line hover:ring-marigold">{f}</button>)}
-            </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <p className="mr-1 text-[11px] font-bold uppercase tracking-[0.08em] text-ink-3">{L("आगे पूछिए", "Ask next")}</p>
+              {a.follow.map((f) => <button key={f} onClick={() => onAsk(f)} className="min-h-9 rounded-full bg-paper/80 px-3.5 text-left text-[13px] text-ink-2 ring-1 ring-line transition hover:text-ink hover:ring-marigold">{f}</button>)}
           </div>
         )}
-      </div>
+      </footer>
     </section>
   );
 }
