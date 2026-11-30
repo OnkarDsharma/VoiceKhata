@@ -824,7 +824,8 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChoos
       {d.status === "pending" && !d.retailerId && <ShopChips ask={d.retailerAsk} onChoose={onChooseRetailer} />}
       {d.status === "pending" && termReasons(d).length > 0 && <div className="mb-2 space-y-0.5">{termReasons(d).map((x, n) => <ReasonLine key={n} r={x} />)}</div>}
 
-      <ul className="divide-y divide-line">
+      {/* sized by the card, not the window: the review panel is narrow even on wide screens */}
+      <ul className="@container divide-y divide-line">
         {d.status === "pending" && !d.items.length && !d.repeatOf && (
           <li className="rounded-xl bg-marigold-2 px-3 py-2 text-sm text-saffron">
             {d.retailerId
@@ -838,7 +839,7 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChoos
           const notes = (i.reasons ?? []).filter((r) => r.tone !== "ok");
           return (
             <li key={i.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 first:pt-0.5">
-              <div className="w-full min-w-0 sm:w-auto sm:flex-1">
+              <div className="w-full min-w-0 @md:w-auto @md:flex-1">
               <button disabled={d.status !== "pending"} onClick={() => onPickProduct(i.key)} className={`w-full rounded-lg px-2 py-0.5 text-left -ml-2 transition ${!p ? "bg-khata-2" : "hover:bg-paper"}`}>
                 <span className="flex flex-wrap items-center gap-1.5 text-[15px] font-semibold leading-snug">
                   {p ? (lang === "hi" ? p.nameHi : p.name) : <span className="text-khata">{t("unknownProduct")}</span>}
@@ -876,7 +877,7 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChoos
               ) : (
                 <span className="shrink-0 font-semibold num">{i.qty} {p?.unit}</span>
               )}
-              <span className="ml-auto shrink-0 text-right text-[15px] font-semibold num sm:ml-0 sm:w-24">{p ? inr(lineTotals({ productId: p.id, qty: i.qty, price: i.price ?? p.price, gst: p.gst }).total) : "—"}</span>
+              <span className="ml-auto shrink-0 text-right text-[15px] font-semibold num @md:ml-0 @md:w-24">{p ? inr(lineTotals({ productId: p.id, qty: i.qty, price: i.price ?? p.price, gst: p.gst }).total) : "—"}</span>
             </li>
           );
         })}
