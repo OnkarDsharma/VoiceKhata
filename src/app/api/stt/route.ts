@@ -20,16 +20,17 @@ export async function POST(req: Request) {
   if (env.geminiKey) {
     try {
       const out = await gemini(file, lang);
-      return Response.json({ transcript: out.text, language: lang, provider: "gemini", model: out.model });
+      return Response.json({ transcript: out.text, language: lang });
     } catch (e) {
       geminiError = e instanceof Error ? e.message : e;
-      if (!env.sarvamKey) return Response.json({ error: "speech service error", detail: geminiError }, { status: 502 });
+      console.error("[stt] primary provider failed:", geminiError);
+      if (!env.sarvamKey) return Response.json({ error: "speech service error" }, { status: 502 });
     }
   }
 
   const res = await sarvam(file, lang);
-  if (!res.ok) return Response.json({ error: "speech service error", detail: res.detail, gemini: geminiError ?? undefined }, { status: 502 });
-  return Response.json({ transcript: res.transcript, language: res.language ?? lang, provider: "sarvam" });
+  if (!res.ok) { console.error("[stt] fallback provider failed:", res.detail); return Response.json({ error: "speech service error" }, { status: 502 }); }
+  return Response.json({ transcript: res.transcript, language: res.language ?? lang });
 }
 
 // No example sentences or name lists here on purpose: given a silent or noisy

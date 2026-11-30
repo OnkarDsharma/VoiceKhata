@@ -132,7 +132,7 @@ function Settings() {
           <div className="mt-1 flex flex-wrap gap-2 text-sm font-semibold">
             <button onClick={() => s.chooseSttEngine("browser")} className={`rounded-full border px-3 py-1 ${stt === "browser" ? "border-ink bg-ink text-white" : "border-line"}`}>{L("ब्राउज़र (मुफ़्त)", "Browser (free)")}</button>
             <button onClick={() => s.chooseSttEngine("local")} className={`rounded-full border px-3 py-1 ${stt === "local" ? "border-ink bg-ink text-white" : "border-line"}`}>{L("डिवाइस पर (मुफ़्त)", "On-device (free)")}</button>
-            <button disabled={!integ.stt} onClick={() => s.chooseSttEngine("cloud")} className={`rounded-full border px-3 py-1 disabled:opacity-40 ${stt === "cloud" ? "border-ink bg-ink text-white" : "border-line"}`}>{integ.sttProvider === "gemini" ? "Gemini AI" : "Cloud AI"} {integ.stt ? "" : "(off)"}</button>
+            <button disabled={!integ.stt} onClick={() => s.chooseSttEngine("cloud")} className={`rounded-full border px-3 py-1 disabled:opacity-40 ${stt === "cloud" ? "border-ink bg-ink text-white" : "border-line"}`}>{L("क्लाउड AI", "Cloud AI")} {integ.stt ? "" : "(off)"}</button>
           </div>
         </div>
         <div className="pt-1">
@@ -149,7 +149,7 @@ function Settings() {
         </label>
         <div className="grid grid-cols-2 gap-1 pt-2 text-xs text-ink-3">
           {(["sync", "stt", "whatsapp", "payments"] as const).map((k) => (
-            <span key={k}>{integ[k] ? "🟢" : "⚪"} {{ sync: "Cloud sync", stt: integ.sttProvider === "gemini" ? "Gemini STT" : "Sarvam STT", whatsapp: "WhatsApp API", payments: "Razorpay" }[k]}</span>
+            <span key={k}>{integ[k] ? "🟢" : "⚪"} {{ sync: "Cloud sync", stt: "Cloud speech", whatsapp: "WhatsApp API", payments: "Razorpay" }[k]}</span>
           ))}
         </div>
         {owner && (

@@ -543,7 +543,6 @@ export default function OrderPage() {
           ) : micAvailable ? t("tapToSpeak") : <span className="text-sm text-khata">{t("noMic")}</span>}
         </p>
         <p className="mx-auto mt-2 min-h-6 max-w-xs text-sm leading-relaxed text-ink-2 line-clamp-3">{sr.listening ? sr.interim : transcript && <>“{transcript}”</>}</p>
-        {engine === "cloud" && <p className="text-[11px] font-semibold text-indigo">{integ.sttProvider === "gemini" ? "Gemini AI" : "Sarvam AI"} · cloud speech</p>}
         {engine === "local" && <p className="text-[11px] font-semibold text-indigo">{lang === "hi" ? "फ़ोन/PC पर ही आवाज़ पहचान (मुफ़्त)" : "On-device speech (free, private)"}</p>}
         {(cloud.error || (sr.error && !["unsupported", "network"].includes(sr.error))) && (
           <p className="mt-1 text-xs text-khata">

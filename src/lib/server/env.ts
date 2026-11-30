@@ -21,8 +21,6 @@ export const env = {
 export const configured = {
   sync: !!(env.supabaseUrl && env.supabaseKey),
   stt: !!(env.geminiKey || env.sarvamKey),
-  /** Which cloud speech service /api/stt uses first (a name, not a secret). */
-  sttProvider: env.geminiKey ? "gemini" : env.sarvamKey ? "sarvam" : null,
   tts: !!env.sarvamKey,
   whatsapp: !!(env.waToken && env.waPhoneId),
   payments: !!(env.rzpKeyId && env.rzpSecret),
