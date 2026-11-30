@@ -53,7 +53,10 @@ export function stockReply(p: Product | null, products: Product[], lang: "hi" | 
     : `${low.length} items are low: ${low.slice(0, 4).map((x) => x.name).join(", ")}.`;
 }
 
-export function paymentReadback(r: Retailer | undefined, amount: number, mode: string, lang: "hi" | "en") {
+export function paymentReadback(r: Retailer | undefined, amount: number, mode: string, lang: "hi" | "en", balanceAfter?: number) {
   const m = mode === "upi" ? "UPI" : mode === "cheque" ? (lang === "hi" ? "चेक" : "cheque") : lang === "hi" ? "नकद" : "cash";
-  return lang === "hi" ? `${r?.nameHi ?? ""} से ${n(amount)} रुपये ${m} में जमा करूँ?` : `Record ${inr(amount)} ${m} from ${r?.name ?? ""}?`;
+  const after = balanceAfter == null ? "" : lang === "hi"
+    ? (balanceAfter > 0 ? ` फिर ${n(Math.round(balanceAfter))} रुपये बाकी रहेंगे।` : " पूरा हिसाब साफ़ हो जाएगा।")
+    : (balanceAfter > 0 ? ` Balance will be ${inr(balanceAfter)}.` : " That clears the account.");
+  return lang === "hi" ? `${r?.nameHi ?? ""} से ${n(amount)} रुपये ${m} में जमा करूँ?${after}` : `Record ${inr(amount)} ${m} from ${r?.name ?? ""}?${after}`;
 }

@@ -32,6 +32,16 @@ interface Expect {
 }
 
 const C: [string, Expect][] = [
+  // ---- payments said many ways: all should knock the amount off the shop's dues
+  ["Ramesh G paid 1,000 more today", { cat: "money", kinds: ["payment"], retailer: "r01", amount: 1000 }],
+  ["Sharma ji ne aaj 1000 aur diye", { cat: "money", kinds: ["payment"], retailer: "r01", amount: 1000 }],
+  ["Gupta ji ne 1000 rupaye aur de diye", { cat: "money", kinds: ["payment"], retailer: "r02", amount: 1000 }],
+  ["Received 1000 from Gupta today", { cat: "money", kinds: ["payment"], retailer: "r02", amount: 1000 }],
+  ["Sharma ke udhaar se 1000 ghata do", { cat: "money", kinds: ["payment"], retailer: "r01", amount: 1000 }],
+  ["Ramesh ji ne 1000 diye unka udhaar update karo", { cat: "money", kinds: ["payment"], retailer: "r01", amount: 1000 }],
+  ["Sharma ji ne 1000 diye, ab kitna baaki hai", { cat: "money", kinds: ["payment"], retailer: "r01", amount: 1000 }],
+  ["Sharma ka kitna baaki hai", { cat: "money", kinds: ["dues"], retailer: "r01" }],
+  ["Sharma ko 10 maggi aur Verma ne 2000 diye", { cat: "multi", kinds: ["order", "payment"], retailer: "r01" }],
   // ---- basic Hinglish orders
   ["Sharma ji ko 10 peti Parle G aur 5 carton Maggi", { cat: "basic", kinds: ["order"], retailer: "r01", items: [["parleg-80", 10], ["maggi", 5]] }],
   ["Gupta kirana ke liye 3 box Lifebuoy, 2 carton surf excel", { cat: "basic", kinds: ["order"], retailer: "r02", items: [["lifebuoy", 3], ["surf", 2]] }],

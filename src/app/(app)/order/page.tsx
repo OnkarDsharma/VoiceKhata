@@ -49,18 +49,6 @@ const ctxOf = (st: ReturnType<typeof useStore.getState>): Ctx => ({
 });
 const ORDINALS: Record<string, number> = { pehla: 0, pahla: 0, first: 0, ek: 0, "1": 0, pehle: 0, doosra: 1, dusra: 1, second: 1, do: 1, "2": 1, teesra: 2, tisra: 2, third: 2, teen: 2, "3": 2, chautha: 3, fourth: 3, char: 3, "4": 3 };
 
-const EXAMPLES = [
-  "Sharma ji ko 10 peti Parle-G aur 5 carton Maggi",
-  "Gupta ko 2 box laal wala sabun",
-  "शर्मा जी को पाँच पारले वाला बड़ा",
-  "Verma ne 5000 diye UPI se",
-  "Gupta ka kitna baaki hai?",
-  "Maggi ka stock kitna hai",
-  "Khan bhai ko 3 crate coke, Jain ne 2000 diye aur Dhara kitna bacha",
-  "aaj ka hisaab batao",
-  "Gupta ki dukan band thi",
-  "Sharma ka maal deliver ho gaya, 3000 cash mila",
-];
 
 export default function OrderPage() {
   const { t, lang } = useT();
@@ -162,7 +150,11 @@ export default function OrderPage() {
         }
         if (d.excluded.length) parts.push(sl === "hi" ? `${d.excluded.map((x) => (x.productId ? pm[x.productId]?.nameHi : x.phrase)).join(", ")} नहीं भेजेंगे।` : `Not sending ${d.excluded.map((x) => (x.productId ? pm[x.productId]?.name : x.phrase)).join(", ")}.`);
       }
-      if (d.kind === "payment" && d.status === "pending" && d.amount) parts.push(paymentReadback(d.retailerId ? rm[d.retailerId] : undefined, d.amount, d.mode, sl));
+      if (d.kind === "payment" && d.status === "pending" && d.amount) {
+        const st = useStore.getState();
+        const after = d.retailerId ? retailerLedger(d.retailerId, st.orders, st.payments, st.openings).balance - d.amount : undefined;
+        parts.push(paymentReadback(d.retailerId ? rm[d.retailerId] : undefined, d.amount, d.mode, sl, after));
+      }
       if (d.kind === "visit" && d.status === "pending") {
         const r = d.retailerId ? rm[d.retailerId] : undefined;
         parts.push(sl === "hi" ? `${r?.nameHi ?? "दुकान"} की विज़िट: ${outcomeLabel(d.outcome, "hi")}।` : `Visit to ${r?.name ?? "shop"}: ${outcomeLabel(d.outcome, "en")}.`);
@@ -515,19 +507,6 @@ export default function OrderPage() {
           ))}
         </div>
       </div>
-      {/* ---------- examples ---------- */}
-      {(
-        <div className={drafts.length ? "hidden lg:block" : ""}>
-          <p className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-3">{t("tryThese")}</p>
-          <div className="flex flex-wrap gap-2">
-            {EXAMPLES.map((e) => (
-              <button key={e} onClick={() => handleText(e)} className="rounded-full border border-line bg-card px-3 py-1.5 text-left text-sm text-ink-2 hover:border-marigold hover:text-ink">
-                “{e}”
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
       </div>
 
       <div className="mt-4 space-y-4 lg:mt-0">

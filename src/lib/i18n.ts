@@ -24,7 +24,6 @@ const dict = {
   understanding: { hi: "आपकी बात समझ रहा हूँ…", en: "Understanding what you said…" },
   recorded: { hi: "सफलतापूर्वक दर्ज हुआ ✓", en: "Recorded successfully ✓" },
   orType: { hi: "या लिखिए…", en: "or type…" },
-  tryThese: { hi: "ये बोलकर देखिए", en: "Try saying" },
   confirm: { hi: "हाँ, पक्का", en: "Confirm" },
   cancel: { hi: "रद्द", en: "Cancel" },
   sayHaan: { hi: "बोलिए \"हाँ\" या \"नहीं\"", en: "Say \"haan\" or \"nahi\"" },

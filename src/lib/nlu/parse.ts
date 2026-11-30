@@ -66,8 +66,12 @@ const FILLERS = new Set([
   "hai", "hain", "the", "a", "an", "of", "for", "to", "send", "add", "aaj", "abhi", "jaldi", "mera", "humko", "unko", "inko",
   "yahan", "pe", "par", "me", "mein", "se", "saath", "sath", "ek", "sir", "bhaiya", "haan", "ji", "bhai", "daalna", "dalna", "dalo", "daalo",
   "bhejna", "dena", "dijiye", "dedena", "rakhna", "rakho", "arre", "are", "suno", "sun", "accha", "acha", "toh", "to", "bhi", "aap", "zara",
+  "ab", "now", "today", "more", "extra", "rupaye", "rupees", "rupee", "rs",
 ]);
-const PAYMENT_WORDS = new Set(["diye", "diya", "di", "jama", "paid", "pay", "payment", "received", "mile", "mila", "mili", "chukaye", "chukaya", "bhare", "bhara", "aaye", "aaya", "aya"]);
+const PAYMENT_WORDS = new Set(["diye", "diya", "di", "jama", "paid", "pay", "payment", "received", "mile", "mila", "mili", "chukaye", "chukaya", "bhare", "bhara", "aaye", "aaya", "aya", "gave", "given", "deposited", "deposit", "collected", "receive"]);
+/** "Sharma ke udhaar se 1000 kam karo" — knocking money off a shop's dues is a payment */
+const REDUCE_WORDS = new Set(["kam", "ghata", "ghatao", "ghatado", "ghatana", "deduct", "minus", "less", "reduce", "cut", "kaat", "kaato", "kato", "kaatna", "katna"]);
+const QUESTION_WORDS = new Set(["kitna", "kitne", "kitni", "kya", "how", "much", "kab", "what"]);
 const DUES_WORDS = new Set(["baki", "baaki", "bakaya", "udhar", "udhaar", "dues", "due", "outstanding", "pending", "balance", "hisab", "lena"]);
 const STOCK_WORDS = new Set(["stock", "bacha", "bache", "bachi", "khatam", "inventory", "maal", "godown"]);
 const BRIEFING_PHRASES = ["aaj ka hisab", "briefing", "summary", "report", "kaisa raha", "kya haal", "din kaisa", "business kaisa", "aaj kya"];
@@ -85,10 +89,30 @@ const REPEAT_RE = /\b(pichh?li|pichh?le|last)\s?(baar|bar|time|wala|wali|order|j
 const words = (ts: Token[]) => ts.filter((t): t is { t: "word"; v: string } => t.t === "word").map((t) => t.v);
 const hasAny = (ts: Token[], set: Set<string>) => words(ts).some((w) => set.has(w));
 
+const MORE_WORDS = new Set(["aur", "and", "plus"]);
+/**
+ * "aur" also means "more": "Sharma ne 1000 aur diye", "Sharma ne aaj aur 1000 diye".
+ * Keep it inside the clause when it sits in a payment ("…1000 aur diye") instead of joining two commands.
+ */
+function moreNotAnd(tokens: Token[], i: number, current: Token[]): boolean {
+  // "1000 aur diye" / "1000 aur de diye": number, then straight to the payment verb
+  const soon = tokens.slice(i + 1, i + 3);
+  if (soon.some((x) => x.t === "word" && PAYMENT_WORDS.has(x.v)) && soon.every((x) => x.t === "word") && current.some((t) => t.t === "num")) return true;
+  // "Sharma ne aaj aur 1000 diye": shop said, amount + verb follow before the next separator
+  if (current.some((t) => t.t === "num")) return false;
+  const rest: Token[] = [];
+  for (let j = i + 1; j < tokens.length; j++) { const x = tokens[j]; if (x.t === "word" && SEPARATORS.has(x.v)) break; rest.push(x); }
+  return current.some((t) => t.t === "word" && (t.v === "ne" || PRONOUNS.has(t.v))) && rest.some((t) => t.t === "num") && hasAny(rest, PAYMENT_WORDS);
+}
+
 function splitClauses(tokens: Token[]): Token[][] {
   const out: Token[][] = [[]];
-  for (const t of tokens) {
-    if (t.t === "word" && SEPARATORS.has(t.v)) { if (out[out.length - 1].length) out.push([]); continue; }
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.t === "word" && SEPARATORS.has(t.v)) {
+      if (!(MORE_WORDS.has(t.v) && moreNotAnd(tokens, i, out[out.length - 1]))) { if (out[out.length - 1].length) out.push([]); }
+      continue;
+    }
     out[out.length - 1].push(t);
   }
   return out.filter((c) => c.length);
@@ -204,6 +228,21 @@ function findProduct(tokens: Token[], m: Matcher): { productId: string | null; p
   return { productId: match.confidence >= 0.5 ? match.id : null, phrase };
 }
 
+/** Last resort for payments: a shop named anywhere in the clause ("received 1000 from Gupta"). */
+function retailerAnywhere(clause: Token[], m: Matcher): RetailerRef | null {
+  const ws = words(clause);
+  let best: RetailerRef | null = null;
+  for (let len = 3; len >= 1; len--) {
+    for (let a = 0; a + len <= ws.length; a++) {
+      const win = ws.slice(a, a + len);
+      if (win.some((w) => FILLERS.has(w) || PAYMENT_WORDS.has(w) || MODE_WORDS[w] || REDUCE_WORDS.has(w) || DUES_WORDS.has(w))) continue;
+      const match = m.matchRetailer(win.join(" "));
+      if (match.id && match.confidence >= 0.72 && (!best || match.confidence > best.match.confidence)) best = { phrase: win.join(" "), retailerId: match.id, match };
+    }
+  }
+  return best;
+}
+
 const NONE_REF: RetailerRef = { phrase: "", retailerId: null, match: { id: null, confidence: 0, source: "none", alternatives: [] } };
 const DELIVERY_RE = /\b(deliver\w*|pahu?n?ch\w*|utar\w*|utra|maal de diya|maal pahu?n?cha)\b/;
 const DELIVERY_FAIL_RE = /\b(nahi hua|nahi ho paya|wapas|return|vapas|band tha|mana kar)\b/;
@@ -272,8 +311,13 @@ export function parse(text: string, m: Matcher): ParseResult {
       continue;
     }
     // --- payment: "Verma ne 2000 diye", "unke 1500 cash bhi mile hain"
-    if (hasAny(clause, PAYMENT_WORDS) && !hasAny(clause, DUES_WORDS) && !(hasAny(clause, NEG_WORDS) && !nums.length)) {
-      const { ref } = findRetailer(clause, m, false);
+    // An amount next to a payment word is money in even when "udhaar/dues" is said too ("1000 diye, udhaar update karo"),
+    // and "udhaar se 1000 kam karo" knocks money off the dues — unless it is really a question ("kitna baaki hai?").
+    const asking = hasAny(clause, QUESTION_WORDS) || text.includes("?");
+    const paidIn = hasAny(clause, PAYMENT_WORDS) && (!hasAny(clause, DUES_WORDS) || (nums.length > 0 && !asking)) && !(hasAny(clause, NEG_WORDS) && !nums.length);
+    const knockedOff = nums.length > 0 && !asking && hasAny(clause, REDUCE_WORDS) && (hasAny(clause, DUES_WORDS) || !findProduct(findRetailer(clause, m, false).rest, m).productId);
+    if (paidIn || knockedOff) {
+      const ref = findRetailer(clause, m, false).ref ?? retailerAnywhere(clause, m);
       const mode = words(clause).map((w) => MODE_WORDS[w]).find(Boolean) ?? "cash";
       const amount = nums.length ? Math.max(...nums.map((n) => n.v)) : null;
       const inferred: boolean = !ref?.retailerId && !!lastRetailer?.retailerId && (pronoun(clause) || commands.length > 0);
@@ -285,6 +329,8 @@ export function parse(text: string, m: Matcher): ParseResult {
     // --- dues: "Sharma ka kitna baaki hai?", "udhaar kitna hai"
     if (hasAny(clause, DUES_WORDS)) {
       const { ref } = findRetailer(clause, m, true);
+      // "Sharma ne 1000 diye, ab kitna baaki hai?" — the payment card already shows the balance after this payment
+      if (prev?.kind === "payment" && (!ref?.retailerId || ref.retailerId === prev.retailer.retailerId)) continue;
       const r = ref?.retailerId ? ref : pronoun(clause) && lastRetailer?.retailerId ? lastRetailer : null;
       commands.push({ kind: "dues", retailer: r });
       lastOrder = null;
