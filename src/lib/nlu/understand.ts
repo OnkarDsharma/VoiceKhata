@@ -108,10 +108,11 @@ export function planItems(items: ParsedItem[], rid: string | null, ctx: Ctx, use
     let qty = i.qty;
     const p = productId ? pm[productId] : undefined;
     const local = p && i.unitWord ? ctx.units?.find((u) => u.key === i.unitWord && (u.productId === "*" || u.productId === p.id)) : undefined;
+    const perPiece = p ? PIECE_UNITS.has(p.unit) : false;
     if (p && i.unitWord && local) {
       const n = packCount(p);
       const packets = i.qty * local.value;
-      const converted = n > 1 ? Math.round((packets / n) * 100) / 100 : packets;
+      const converted = n > 1 && !perPiece ? Math.round((packets / n) * 100) / 100 : packets;
       reasons.push({ tone: Number.isInteger(converted * 2) ? "ok" : "warn", text: {
         hi: `सीखी हुई इकाई: 1 ${i.unitWord} = ${local.value} पैकेट → ${i.qty} ${i.unitWord} = ${converted} ${p.unit}`,
         en: `Learned unit: 1 ${i.unitWord} = ${local.value} packets → ${i.qty} ${i.unitWord} = ${converted} ${p.unit}`,
@@ -119,7 +120,17 @@ export function planItems(items: ParsedItem[], rid: string | null, ctx: Ctx, use
       qty = converted;
     } else if (p && i.unitWord) {
       const n = packCount(p);
-      if (PIECE_UNITS.has(i.unitWord) && n > 1) {
+      if (perPiece && CASE_UNITS.has(i.unitWord) && n > 1) {
+        // catalogue sells per piece: "10 peti" means 10 whole cases
+        const converted = Math.round(i.qty * n * 100) / 100;
+        reasons.push({ tone: "ok", text: {
+          hi: `${i.qty} ${i.unitWord} = ${converted} ${p.unit} (कैटलॉग: ${p.pack})`,
+          en: `${i.qty} ${i.unitWord} = ${converted} ${p.unit} (catalogue: ${p.pack})`,
+        } });
+        qty = converted;
+      } else if (perPiece) {
+        // already in pieces
+      } else if (PIECE_UNITS.has(i.unitWord) && n > 1) {
         const converted = Math.round((i.qty / n) * 100) / 100;
         reasons.push({ tone: Number.isInteger(converted * 2) ? "ok" : "warn", text: {
           hi: `${i.qty} ${i.unitWord} = ${converted} ${p.unit} (कैटलॉग: ${p.pack})${Number.isInteger(converted * 2) ? "" : " — पूरा कार्टन नहीं"}`,

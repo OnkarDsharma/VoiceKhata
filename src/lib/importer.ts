@@ -135,7 +135,7 @@ export async function readPhoto(file: File, onProgress?: (p: number) => void): P
 
 export function template(kind: Kind) {
   const rows = kind === "products"
-    ? [["Item name", "Rate", "GST %", "HSN", "Unit", "Pack", "Stock", "Reorder level", "Other names"], ["Parle-G 80g", "215", "5", "1905", "carton", "48 x 80g", "64", "20", "parle; glucose biscuit"]]
+    ? [["Item name", "Rate", "GST %", "HSN", "Unit", "Pack", "Stock", "Reorder level", "Other names"], ["Parle-G 80g", "20", "5", "1905", "pcs", "48 x 80g", "3072", "960", "parle; glucose biscuit"]]
     : [["Shop name", "Owner", "Area", "Mobile", "GSTIN", "Other names"], ["Sharma General Store", "Ramesh Sharma", "Vijay Nagar", "9800000000", "", "sharma ji"]];
   return rows.map((r) => r.map((c) => `"${c}"`).join(",")).join("\n");
 }

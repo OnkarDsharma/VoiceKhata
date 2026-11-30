@@ -526,7 +526,7 @@ export const useStore = create<State & Actions>()(
     },
     {
       name: "voicekhata-v1",
-      version: 4,
+      version: 5,
       storage: createJSONStorage(() => localStorage),
       skipHydration: true,
       migrate: (persisted, version) => {
@@ -553,6 +553,10 @@ export const useStore = create<State & Actions>()(
         if (version < 4) {
           const have = new Set((p.learned ?? []).map((l) => `${l.kind}:${l.phrase}`));
           p = { ...p, rates: p.rates ?? [], learned: [...(p.learned ?? []), ...DEFAULT_TERMS.filter((l) => !have.has(`${l.kind}:${l.phrase}`))] };
+        }
+        if (version < 5 && p.mode !== "live") {
+          // demo catalogue moved from per-carton to per-piece prices: re-seed the demo books
+          p = { ...p, products: base.products, orders: [], payments: [], openings: [], stockMoves: [], rates: [], visits: [], events: [], invoiceSeq: 1, seeded: false };
         }
         return p as State;
       },

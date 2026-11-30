@@ -4,7 +4,7 @@ import type { Opening, Order, OrderItem, Payment, Product, Retailer } from "./ty
 const n = (x: number) => Math.round(x).toLocaleString("en-IN");
 const q = (x: number) => String(x);
 
-const UNIT_HI: Record<string, string> = { carton: "कार्टन", box: "डिब्बा", bag: "बैग", peti: "पेटी", crate: "क्रेट" };
+const UNIT_HI: Record<string, string> = { carton: "कार्टन", box: "डिब्बा", bag: "बैग", peti: "पेटी", crate: "क्रेट", pcs: "पीस" };
 
 export function orderReadback(r: Retailer | undefined, items: (OrderItem & { p?: Product })[], lang: "hi" | "en") {
   const total = orderTotals({ items }).total;

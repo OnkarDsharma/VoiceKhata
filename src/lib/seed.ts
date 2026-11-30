@@ -43,7 +43,9 @@ export function seedHistory(now = Date.now()) {
         if (used.has(pid)) continue;
         used.add(pid);
         const p = PRODUCTS.find((x) => x.id === pid)!;
-        items.push({ productId: pid, qty: 1 + Math.floor(rnd() * (p.price > 3000 ? 2 : 6)), price: p.price, gst: p.gst });
+        const caseSize = Number(p.pack.match(/^(\d+)\s*[×x]/)?.[1] ?? 1);
+        const cases = 1 + Math.floor(rnd() * (p.price * caseSize > 3000 ? 2 : 6));
+        items.push({ productId: pid, qty: cases * caseSize, price: p.price, gst: p.gst });
       }
       orders.push({ id: `o${seq}`, invoiceNo: invoiceNo(at, seq), retailerId: rid, items, createdAt: at, source: rnd() < 0.6 ? "voice" : "seed" });
       seq++;
@@ -83,7 +85,7 @@ export function seedHistory(now = Date.now()) {
   // 3. An unusually large order for a small shop
   const p1 = PRODUCTS.find((p) => p.id === "amulghee")!, p2 = PRODUCTS.find((p) => p.id === "tatatea")!;
   orders.push({ id: `o${seq}`, invoiceNo: invoiceNo(today + 9 * 3_600_000, seq), retailerId: "r15", createdAt: Math.min(now - 600_000, today + 9 * 3_600_000), source: "voice",
-    items: [{ productId: p1.id, qty: 8, price: p1.price, gst: p1.gst }, { productId: p2.id, qty: 6, price: p2.price, gst: p2.gst }] });
+    items: [{ productId: p1.id, qty: 96, price: p1.price, gst: p1.gst }, { productId: p2.id, qty: 240, price: p2.price, gst: p2.gst }] });
   seq++;
   // 4. Physical count found less Parle-G than the books
   const stockMoves: StockMove[] = [{ id: "mv-demo-count", productId: "parleg-80", delta: -12, reason: "count", at: yesterdayEve, by: "u-owner", note: "Godown count" }];
@@ -94,6 +96,6 @@ export function seedHistory(now = Date.now()) {
   ];
   // a local unit word and a negotiated price, to show memory beyond product names
   learned.push({ phrase: "bandal", spoken: "bandal", kind: "unit", targetId: "*", value: 12, at: today - 5 * DAY, by: "u-owner", status: "approved", reviewedBy: "u-owner", reviewedAt: today - 5 * DAY, example: "Verma ko 4 bandal parle g" });
-  const rates: ShopRate[] = [{ id: "rate-r02-parleg-80", retailerId: "r02", productId: "parleg-80", price: 205, at: today - 10 * DAY, by: "u-owner", status: "approved", reviewedBy: "u-owner", reviewedAt: today - 10 * DAY }];
+  const rates: ShopRate[] = [{ id: "rate-r02-parleg-80", retailerId: "r02", productId: "parleg-80", price: 19, at: today - 10 * DAY, by: "u-owner", status: "approved", reviewedBy: "u-owner", reviewedAt: today - 10 * DAY }];
   return { orders, payments, openings, invoiceSeq: seq, stockMoves, learned, rates };
 }
