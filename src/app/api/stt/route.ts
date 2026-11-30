@@ -5,7 +5,6 @@ import { configured, env, notConfigured } from "@/lib/server/env";
  * Sarvam AI when SARVAM_API_KEY is set. With both, Sarvam takes over if
  * Gemini fails (for example when the free tier's rate limit is hit).
  * Accepts multipart form-data: file=<audio blob>, language=hi-IN|en-IN|unknown,
- * hints=<optional newline-separated shop / product names>.
  * The keys stay on the server; the browser only sends audio.
  */
 export async function POST(req: Request) {
@@ -16,12 +15,12 @@ export async function POST(req: Request) {
   if (file.size > 8_000_000) return Response.json({ error: "audio too long" }, { status: 413 });
   const raw = String(form?.get("language") ?? "hi-IN");
   const lang = ["hi-IN", "en-IN", "unknown"].includes(raw) ? raw : "unknown";
-  const hints = String(form?.get("hints") ?? "").slice(0, 4000);
 
   let geminiError: unknown = null;
   if (env.geminiKey) {
     try {
-      return Response.json({ transcript: await gemini(file, lang, hints), language: lang, provider: "gemini" });
+      const out = await gemini(file, lang);
+      return Response.json({ transcript: out.text, language: lang, provider: "gemini", model: out.model });
     } catch (e) {
       geminiError = e instanceof Error ? e.message : e;
       if (!env.sarvamKey) return Response.json({ error: "speech service error", detail: geminiError }, { status: 502 });
@@ -33,16 +32,27 @@ export async function POST(req: Request) {
   return Response.json({ transcript: res.transcript, language: res.language ?? lang, provider: "sarvam" });
 }
 
-// No example sentences here on purpose: given a silent or noisy clip, Gemini
-// tends to "transcribe" an example from the prompt, which would create a fake order.
-const PROMPT = (lang: string, hints: string) => `Transcribe the attached audio clip: a short voice note from someone in an Indian distributor's sales team, usually about orders, payments, dues or stock, in Hindi, English or a mix of both.
+// No example sentences or name lists here on purpose: given a silent or noisy
+// clip, Gemini "transcribes" whatever text the prompt offers, which would create
+// a fake order. Names are matched to the catalogue later by the app's own parser.
+const PROMPT = (lang: string) => `Listen to the attached audio clip. It may be a short voice note from someone in an Indian distributor's sales team (orders, payments, dues or stock; Hindi, English or a mix), or it may contain no speech at all.
 
-Rules:
-- Write only words that are actually spoken in this clip. Never guess, complete, translate, summarise or answer.
-- If the clip is silence, noise, a beep or music, or the speech is unclear, return an empty transcript "".
+First decide whether a human voice is clearly speaking words in the clip. Silence, background noise, beeps, tones and music are NOT speech.
+- No clear speech: return {"speech": false, "transcript": ""}.
+- Speech: return {"speech": true, "transcript": "..."} with only the words actually spoken. Never guess, complete, translate, summarise or answer.
+
+Transcript style:
 - Write Hindi words in Roman letters (Hinglish), not Devanagari.
-- Write spoken numbers and amounts as digits (e.g. "das" -> 10, "paanch hazaar" -> 5000). Keep fraction words as spoken ("dedh", "dhai", "aadha", "sawa", "sadhe").
-${lang === "en-IN" ? "- The speaker mostly uses English.\n" : lang === "hi-IN" ? "- The speaker mostly uses Hindi / Hinglish.\n" : ""}${hints ? `\nSpelling list: shop, owner and product names this team uses. Use one of these spellings only when you clearly hear that name; never add a name that was not spoken.\n${hints}\n` : ""}`;
+- Write spoken numbers and amounts as digits. Keep fraction words as spoken ("dedh", "dhai", "aadha", "sawa", "sadhe").
+${lang === "en-IN" ? "- The speaker mostly uses English.\n" : lang === "hi-IN" ? "- The speaker mostly uses Hindi / Hinglish.\n" : ""}`;
+
+/** True when a 16-bit PCM WAV clip is too quiet to hold speech (saves a Gemini call and stops made-up text). */
+function silentWav(buf: Buffer) {
+  if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE" || buf.readUInt16LE(34) !== 16) return false;
+  let loud = 0, n = 0;
+  for (let i = 44; i + 1 < buf.length; i += 2, n++) if (Math.abs(buf.readInt16LE(i)) > 1000) loud++;
+  return n > 0 && loud / n < 0.01;
+}
 
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -68,14 +78,16 @@ async function flashModels(): Promise<string[]> {
   return modelList.ids;
 }
 
-async function gemini(file: Blob, lang: string, hints: string) {
-  const audio = Buffer.from(await file.arrayBuffer()).toString("base64");
+async function gemini(file: Blob, lang: string): Promise<{ text: string; model: string | null }> {
+  const bytes = Buffer.from(await file.arrayBuffer());
+  if (silentWav(bytes)) return { text: "", model: null };
+  const audio = bytes.toString("base64");
   const mime = (file.type || "audio/wav").split(";")[0];
   const call = async (model: string) => {
     const generationConfig: Record<string, unknown> = {
       temperature: 0,
       responseMimeType: "application/json",
-      responseSchema: { type: "OBJECT", properties: { transcript: { type: "STRING" } }, required: ["transcript"] },
+      responseSchema: { type: "OBJECT", properties: { speech: { type: "BOOLEAN" }, transcript: { type: "STRING" } }, required: ["speech", "transcript"], propertyOrdering: ["speech", "transcript"] },
     };
     // 2.5 Flash "thinks" by default, which only adds delay for plain transcription.
     if (/^gemini-2\.5-flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -83,7 +95,7 @@ async function gemini(file: Blob, lang: string, hints: string) {
       method: "POST",
       headers: { "x-goog-api-key": env.geminiKey!, "Content-Type": "application/json" },
       body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: audio } }, { text: PROMPT(lang, hints) }] }],
+        contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: audio } }, { text: PROMPT(lang) }] }],
         generationConfig,
       }),
       signal: AbortSignal.timeout(15_000),
@@ -119,8 +131,10 @@ async function gemini(file: Blob, lang: string, hints: string) {
   }
   workingModel = model;
   const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-  try { return String((JSON.parse(text) as { transcript?: unknown }).transcript ?? "").trim(); }
-  catch { return text.trim(); }
+  try {
+    const out = JSON.parse(text) as { speech?: unknown; transcript?: unknown };
+    return { text: out.speech === false ? "" : String(out.transcript ?? "").trim(), model };
+  } catch { return { text: "", model }; }
 }
 
 async function sarvam(file: Blob, lang: string) {

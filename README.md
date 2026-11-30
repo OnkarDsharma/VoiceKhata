@@ -135,7 +135,7 @@ Everything below works with **no keys** on a single phone. Add the optional env 
 | **Proper GST invoices** | Inter-state supplies get **IGST** automatically. B2B/B2C detection from the retailer's GSTIN. **e-invoice JSON preparation/export** (IRP INV-01 v1.1 schema). *Not* registration: an IRN and signed QR come only from reporting to the IRP, which isn't integrated yet | – |
 | **Pilot metrics** | `/metrics`: % orders by voice, speak→invoice median (target < 2 min), accuracy without correction (target > 85%), team active today | – |
 | **Cloud sync (multi-phone)** | `/api/sync`: two-way, last-write-wins on `updatedAt`, incremental pulls by server time. Owner taps *Turn on cloud sync*, teammates join with a code/QR | Supabase |
-| **Production speech-to-text** | `/api/stt` → Gemini (audio in, Hinglish transcript out, with your shop and product names as spelling hints) or Sarvam AI (`saarika`) for code-mixed Hindi. Recorder with silence detection. Pick it under More → Settings | Sarvam |
+| **Production speech-to-text** | `/api/stt` → Gemini (audio in, Hinglish transcript out) or Sarvam AI (`saarika`) for code-mixed Hindi. Recorder with silence detection. Pick it under More → Settings | Sarvam |
 | **WhatsApp Business API** | `/api/whatsapp` sends bills to the retailer's number from the invoice screen (template support for outside the 24h window) | Meta |
 | **Payment links + reconciliation** | `/api/payments/link` creates a Razorpay link per bill. `/api/payments/webhook` verifies the signature and posts the payment into the ledger, and every phone picks it up on the next sync | Razorpay |
 

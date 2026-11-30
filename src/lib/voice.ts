@@ -355,13 +355,12 @@ async function toWav(blob: Blob) {
   } finally { ctx.close().catch(() => {}); }
 }
 
-async function transcribeCloud(blob: Blob, lang: string, hints?: string[]) {
+async function transcribeCloud(blob: Blob, lang: string) {
   const fd = new FormData();
   const wav = await toWav(blob).catch(() => null);
   if (wav) fd.append("file", wav, "speech.wav");
   else fd.append("file", blob, "speech.webm");
   fd.append("language", lang);
-  if (hints?.length) fd.append("hints", hints.join("\n"));
   const res = await fetch("/api/stt", { method: "POST", body: fd });
   const json = await res.json();
   if (!res.ok) throw new Error(json.error ?? res.status);
@@ -445,8 +444,7 @@ export function useClipRecorder(opts?: { onError?: (engine: ClipEngine, message:
 
   const stop = useCallback(() => { if (recRef.current?.state === "recording") recRef.current.stop(); }, []);
 
-  /** `hints`: shop / product names that help the cloud engine spell them right. */
-  const start = useCallback(async (engine: ClipEngine, lang: string, onText: (t: string) => void, hints?: string[]) => {
+  const start = useCallback(async (engine: ClipEngine, lang: string, onText: (t: string) => void) => {
     setError(null);
     if (engine === "local") warmLocalSpeech(); // download the model while the user speaks
     let stream: MediaStream;
@@ -483,7 +481,7 @@ export function useClipRecorder(opts?: { onError?: (engine: ClipEngine, message:
       setBusy(true);
       try {
         const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
-        const text = engine === "cloud" ? await transcribeCloud(blob, lang, hints) : await transcribeLocal(blob, lang);
+        const text = engine === "cloud" ? await transcribeCloud(blob, lang) : await transcribeLocal(blob, lang);
         if (text) onText(text); else setError("no-speech");
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
