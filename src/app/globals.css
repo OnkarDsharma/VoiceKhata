@@ -86,6 +86,10 @@ body { font-family: var(--font-sans); font-size: 15px; -webkit-tap-highlight-col
 
 @keyframes learned-pop { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); } }
 .pop { animation: learned-pop 0.45s ease-out both; }
+@keyframes learned-tick { 0% { transform: translateY(-30%); opacity: 0.4; } 100% { transform: none; opacity: 1; } }
+.learned-tick { display: inline-block; animation: learned-tick 0.18s ease-out both; }
+@keyframes learned-glow { 0%, 100% { box-shadow: 0 0 0 0 rgb(233 138 25 / 0); } 50% { box-shadow: 0 0 0 6px rgb(233 138 25 / 0.4); } }
+.learned-glow { animation: learned-glow 1.4s ease-in-out 3; }
 
 @media (prefers-reduced-motion: reduce) {
   .mic-ring, .wave span, .rise, .pop { animation: none; }

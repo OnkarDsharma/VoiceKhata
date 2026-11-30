@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Khatu } from "@/components/Khatu";
+import { LearnedCounter } from "@/components/LearnedCounter";
 import { Icon, toast } from "@/components/ui";
 import { briefing, DAY, daysSince, inr, live, lowStock, orderTotals, retailerLedger, startOfDay, stockLevels } from "@/lib/domain";
 import { useT } from "@/lib/i18n";
@@ -22,6 +23,12 @@ export default function Dashboard() {
   const { retailerById } = useMaps();
   const [playing, setPlaying] = useState(false);
   const [shown, setShown] = useState(false);
+  const [celebrate, setCelebrate] = useState(false);
+  useEffect(() => {
+    if (!celebrate) return;
+    const id = setTimeout(() => setCelebrate(false), 2500);
+    return () => clearTimeout(id);
+  }, [celebrate]);
   const [now, setNow] = useState(Date.now);
   // keep "today", ages and the radar current while the dashboard stays open
   useEffect(() => {
@@ -93,7 +100,7 @@ export default function Dashboard() {
 
   const [allAlerts, setAllAlerts] = useState(false);
   const n = d.alerts.length;
-  const mood = playing ? (voice.state === "loading" ? "thinking" : "speaking") : n ? "idle" : "happy";
+  const mood = playing ? (voice.state === "loading" ? "thinking" : "speaking") : celebrate ? "happy" : n ? "idle" : "happy";
   const headline = n
     ? L(`आज ${n} ${n === 1 ? "बात" : "बातें"} देखनी हैं`, `${n} thing${n === 1 ? "" : "s"} need you today`)
     : L("सब ठीक है!", "All clear today!");
@@ -132,6 +139,7 @@ export default function Dashboard() {
               ? (voice.state === "loading" ? L(`तैयार हो रहा है${voice.progress != null && voice.progress < 99 ? ` ${Math.round(voice.progress)}%` : "…"}`, `Preparing${voice.progress != null && voice.progress < 99 ? ` ${Math.round(voice.progress)}%` : "…"}`) : L("रोकें", "Stop"))
               : L("आज का हिसाब सुनिए", "Hear today's briefing")}
           </button>
+          <LearnedCounter learned={s.learned} pending={pendingMemory} lang={lang} onNew={() => setCelebrate(true)} />
         </div>
       </section>
 
