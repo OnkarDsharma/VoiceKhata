@@ -45,32 +45,70 @@ Rules:
 - If there is no clear speech, return an empty transcript.
 ${lang === "en-IN" ? "- The speaker mostly uses English.\n" : lang === "hi-IN" ? "- The speaker mostly uses Hindi / Hinglish.\n" : ""}${hints ? `\nNames that may come up (spell them this way when you hear them):\n${hints}\n` : ""}`;
 
+const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
+
+// The model that last worked on this server instance. Google retires and
+// restricts model names over time, so on a 404 we ask which ones this key can use.
+let workingModel: string | null = null;
+
+/** Best Flash model this key can call: the "latest" alias, else the newest stable Flash. */
+async function discoverModel(): Promise<string | null> {
+  const res = await fetch(`${GEMINI}/models?pageSize=1000`, { headers: { "x-goog-api-key": env.geminiKey! }, signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) return null;
+  const { models = [] } = (await res.json().catch(() => ({}))) as { models?: { name: string; supportedGenerationMethods?: string[] }[] };
+  const ids = models
+    .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+    .map((m) => m.name.replace(/^models\//, ""))
+    .filter((id) => /flash/.test(id) && !/image|tts|live|audio|embed|exp|thinking|robotics|computer/.test(id));
+  if (ids.includes("gemini-flash-latest")) return "gemini-flash-latest";
+  const version = (id: string) => Number(/gemini-(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? 0);
+  const rank = (id: string) => version(id) * 10 - (/lite/.test(id) ? 3 : 0) - (/preview/.test(id) ? 1 : 0);
+  return ids.sort((a, b) => rank(b) - rank(a))[0] ?? null;
+}
+
 async function gemini(file: Blob, lang: string, hints: string) {
   const audio = Buffer.from(await file.arrayBuffer()).toString("base64");
   const mime = (file.type || "audio/wav").split(";")[0];
-  const model = env.geminiModel;
-  const generationConfig: Record<string, unknown> = {
-    temperature: 0,
-    responseMimeType: "application/json",
-    responseSchema: { type: "OBJECT", properties: { transcript: { type: "STRING" } }, required: ["transcript"] },
+  const call = async (model: string) => {
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0,
+      responseMimeType: "application/json",
+      responseSchema: { type: "OBJECT", properties: { transcript: { type: "STRING" } }, required: ["transcript"] },
+    };
+    // 2.5 Flash "thinks" by default, which only adds delay for plain transcription.
+    if (/^gemini-2\.5-flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    const res = await fetch(`${GEMINI}/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": env.geminiKey!, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: audio } }, { text: PROMPT(lang, hints) }] }],
+        generationConfig,
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      error?: { message?: string; status?: string };
+    };
+    return { res, json };
   };
-  // 2.5 Flash "thinks" by default, which only adds delay for plain transcription.
-  if (/^gemini-2\.5-flash/.test(model)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
 
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "x-goog-api-key": env.geminiKey!, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ inline_data: { mime_type: mime, data: audio } }, { text: PROMPT(lang, hints) }] }],
-      generationConfig,
-    }),
-    signal: AbortSignal.timeout(25_000),
-  });
-  const json = (await res.json().catch(() => ({}))) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
-    error?: { message?: string; status?: string };
-  };
-  if (!res.ok) throw new Error(`gemini ${res.status}${json.error?.status ? ` ${json.error.status}` : ""}`);
+  let model = workingModel ?? env.geminiModel;
+  let { res, json } = await call(model);
+  if (res.status === 404) {
+    const found = await discoverModel().catch(() => null);
+    if (found && found !== model) {
+      console.warn(`[stt] Gemini model "${model}" is not available for this key; using "${found}". Set GEMINI_MODEL to pin one.`);
+      model = found;
+      ({ res, json } = await call(model));
+    }
+  }
+  if (!res.ok) {
+    const msg = `gemini ${res.status}${json.error?.status ? ` ${json.error.status}` : ""} (${model})${json.error?.message ? `: ${json.error.message.slice(0, 200)}` : ""}`;
+    console.error(`[stt] ${msg}`);
+    throw new Error(msg);
+  }
+  workingModel = model;
   const text = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
   try { return String((JSON.parse(text) as { transcript?: unknown }).transcript ?? "").trim(); }
   catch { return text.trim(); }

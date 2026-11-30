@@ -146,7 +146,7 @@ Demo PINs: **Rajesh (owner) 1111 · Amit (salesman) 2222 · Ravi (delivery) 3333
 Copy `.env.example` and set only the ones you need (locally in `.env.local`, or on Vercel → Settings → Environment Variables):
 
 1. **Supabase**: create a project, run [`supabase/schema.sql`](supabase/schema.sql) in the SQL editor, then set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. The key stays on the server. RLS is on with no policies, so the public anon key can read nothing.
-2. **Cloud speech**: set `GEMINI_API_KEY` (free at https://aistudio.google.com/apikey; optional `GEMINI_MODEL`, default `gemini-2.5-flash`) and/or `SARVAM_API_KEY`. With both, Gemini is used first and Sarvam takes over if Gemini fails. Sarvam's voice replies still need `SARVAM_API_KEY`.
+2. **Cloud speech**: set `GEMINI_API_KEY` (free at https://aistudio.google.com/apikey; optional `GEMINI_MODEL`, default `gemini-flash-latest`; if that name is unavailable for your key, the server picks the newest Flash model it can use) and/or `SARVAM_API_KEY`. With both, Gemini is used first and Sarvam takes over if Gemini fails. Sarvam's voice replies still need `SARVAM_API_KEY`.
 3. **WhatsApp Cloud API**: set `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID`. Optionally set `WHATSAPP_TEMPLATE`, an approved template with one body variable.
 4. **Razorpay**: set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`. Then add a webhook to `https://<your-app>/api/payments/webhook` for `payment_link.paid` and set `RAZORPAY_WEBHOOK_SECRET`.
 

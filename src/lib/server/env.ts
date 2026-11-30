@@ -10,7 +10,7 @@ export const env = {
   sarvamKey: process.env.SARVAM_API_KEY,
   sarvamModel: process.env.SARVAM_STT_MODEL ?? "saarika:v2.5",
   geminiKey: process.env.GEMINI_API_KEY,
-  geminiModel: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
+  geminiModel: process.env.GEMINI_MODEL || "gemini-flash-latest",
   waToken: process.env.WHATSAPP_TOKEN,
   waPhoneId: process.env.WHATSAPP_PHONE_NUMBER_ID,
   rzpKeyId: process.env.RAZORPAY_KEY_ID,
