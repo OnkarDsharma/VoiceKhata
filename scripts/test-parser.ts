@@ -32,6 +32,14 @@ interface Expect {
 }
 
 const C: [string, Expect][] = [
+  // ---- "bill banana": start a new bill, even with no shop or items yet
+  ["Bill banana", { cat: "basic", kinds: ["order"], items: [] }],
+  ["बिल बनाना है", { cat: "basic", kinds: ["order"], items: [] }],
+  ["naya bill banana hai", { cat: "basic", kinds: ["order"], items: [] }],
+  ["Gupta ji ka bill banana hai", { cat: "basic", kinds: ["order"], retailer: "r02", items: [] }],
+  ["Gupta Kirana ka bill banana hai", { cat: "basic", kinds: ["order"], retailer: "r02", items: [] }],
+  ["गुप्ता जी का बिल बनाना है", { cat: "basic", kinds: ["order"], retailer: "r02", items: [] }],
+  ["ek Vim Bar, do Colgate", { cat: "basic", kinds: ["order"], items: [["vim", 1], ["colgate", 2]] }],
   // ---- asking for a bill: the shop's full name and "bill banao" are not products
   ["Agrawal trader ka bill banao", { cat: "basic", kinds: ["order"], retailer: "r05", items: [] }],
   ["Agrawal trader का bill बनाओ", { cat: "basic", kinds: ["order"], retailer: "r05", items: [] }],

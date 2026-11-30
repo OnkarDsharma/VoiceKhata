@@ -28,6 +28,8 @@ export type Command =
       excluded: { phrase: string; productId: string | null }[];
       /** "pichhli baar wala maal" — copy this retailer's last order */
       repeat?: boolean;
+      /** "bill banana hai" / "make a bill" — start a bill even before shop or items are said */
+      newBill?: boolean;
       /** retailer came from context ("unko", or the previous sentence), not named */
       retailerInferred?: boolean;
       /** from learned business expressions */
@@ -68,10 +70,14 @@ const FILLERS = new Set([
   "bhejna", "dena", "dijiye", "dedena", "rakhna", "rakho", "arre", "are", "suno", "sun", "accha", "acha", "toh", "to", "bhi", "aap", "zara",
   "ab", "now", "today", "more", "extra", "rupaye", "rupees", "rupee", "rs",
   // "Agrawal ka bill banao" / "make a bill for Agrawal": asking for a bill, not naming a product
-  "bill", "bil", "invoice", "challan", "banao", "banaao", "banado", "banaado", "bana", "banaiye", "banaye", "banana", "banake", "banaa",
+  "bill", "bil", "invoice", "challan", "parchi", "banao", "banaao", "banado", "banaado", "bana", "banaiye", "banaye", "banana", "banaana", "banaanaa", "banake", "banaa", "banaun", "banaaun", "banani", "banaani",
   "make", "create", "generate", "new", "naya", "nayi", "with", "containing", "items",
 ]);
 /** Words that finish a shop's name: "Agrawal trader", "Sharma general store", "Jain mart" */
+/** "bill banana hai", "bill banao", "naya bill", "make a bill" — after aa→a folding */
+const NEW_BILL_RE = /\b(bill|bil|invoice|parchi|challan)\b.*\b(ban[a-z]*|make|create|generate|likh[a-z]*|kaat[a-z]*|kat[a-z]*)\b|\b(make|create|generate|new|naya|nayi)\b.*\b(bill|bil|invoice)\b/;
+/** "kitne bill bane", "aakhri bill dikhao" — questions about bills already made */
+const BILL_QUESTION_RE = /\b(kitne|kitna|kitni|kaunse|kaunsa|kaun|dikhao|dikha|batao|show|last|akhri|pichhla|pichla|how many)\b/;
 const SHOP_NAME_WORDS = new Set(["trader", "traders", "tradars", "trading", "store", "stores", "kirana", "general", "mart", "provision", "provisions", "bhandar", "brothers", "bros", "dairy", "super", "supermart", "agency", "agencies", "enterprises", "and", "sons"]);
 const PAYMENT_WORDS = new Set(["diye", "diya", "di", "jama", "paid", "pay", "payment", "received", "mile", "mila", "mili", "chukaye", "chukaya", "bhare", "bhara", "aaye", "aaya", "aya", "gave", "given", "deposited", "deposit", "collected", "receive"]);
 /** "Sharma ke udhaar se 1000 kam karo" — knocking money off a shop's dues is a payment */
@@ -300,6 +306,7 @@ export function parse(text: string, m: Matcher): ParseResult {
   if (whole) return { roman, commands: [whole] };
   const flat = roman.replace(/aa+/g, "a");
   if (BRIEFING_PHRASES.some((p) => flat.includes(p.replace(/aa+/g, "a")))) return { roman, commands: [{ kind: "briefing" }] };
+  const newBill = NEW_BILL_RE.test(flat) && !BILL_QUESTION_RE.test(flat) && !text.includes("?");
 
   const commands: Command[] = [];
   let lastOrder: Extract<Command, { kind: "order" }> | null = null;
@@ -405,7 +412,12 @@ export function parse(text: string, m: Matcher): ParseResult {
     const urgent = pre.found.some((f) => f.meaning === "urgent");
     for (const c of commands) if (c.kind === "order") Object.assign(c, { ...(terms ? { terms } : {}), ...(urgent ? { urgent } : {}), phrasesUsed: pre.found.map((f) => ({ phrase: f.key, meaning: f.meaning })) });
   }
-  const cleaned = commands.filter((c) => c.kind !== "order" || c.items.length > 0 || c.retailer.retailerId || c.repeat || c.excluded.length);
+  if (newBill) {
+    const order = commands.find((c): c is Extract<Command, { kind: "order" }> => c.kind === "order");
+    if (order) order.newBill = true;
+    else if (!commands.length) commands.push({ kind: "order", retailer: NONE, items: [], excluded: [], newBill: true });
+  }
+  const cleaned = commands.filter((c) => c.kind !== "order" || c.items.length > 0 || c.retailer.retailerId || c.repeat || c.excluded.length || c.newBill);
   if (!cleaned.length) return { roman, commands: [{ kind: "unknown", text }] };
   return { roman, commands: cleaned };
 }

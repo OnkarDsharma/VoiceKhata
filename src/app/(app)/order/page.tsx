@@ -135,7 +135,9 @@ export default function OrderPage() {
       if (d.kind === "insight") parts.push(d.answer.say[sl]);
       if (d.kind === "suggest") parts.push(sl === "hi" ? "ये मुझे समझ नहीं आया। आप ये पूछ सकते हैं।" : "I couldn't answer that. Here's what you can ask.");
       if (d.kind === "order" && d.status === "pending") {
-        if (!d.retailerId) {
+        if (!d.retailerId && !d.items.length && !d.retailerPhrase) {
+          parts.push(sl === "hi" ? "नया बिल। किस दुकान का बिल बनाऊँ?" : "New bill. Which shop is it for?");
+        } else if (!d.retailerId) {
           const opts = (d.retailerAsk ?? []).slice(0, 3).map((id) => (sl === "hi" ? rm[id]?.nameHi : rm[id]?.name)).filter(Boolean);
           parts.push(opts.length ? `${sl === "hi" ? "कौनसी दुकान" : "Which shop"} — ${opts.join(sl === "hi" ? " या " : " or ")}?` : sl === "hi" ? "कौनसी दुकान?" : "Which shop?");
         }
@@ -146,7 +148,7 @@ export default function OrderPage() {
         if (ok.length) parts.push(orderReadback(d.retailerId ? rm[d.retailerId] : undefined, ok, sl));
         if (d.retailerId && !d.items.length) {
           const r = rm[d.retailerId];
-          parts.push(sl === "hi" ? `${r?.nameHi} का बिल। कौनसा सामान, कितना?` : `Bill for ${r?.name}. Which items, and how many?`);
+          parts.push(sl === "hi" ? `${r?.nameHi} का बिल बनाना है। किस माल का बिल बनाऊँ?` : `Bill for ${r?.name}. Which items should I add?`);
         }
         for (const i of d.items.filter((x) => !x.productId)) {
           const opts = (i.ask ?? []).slice(0, 3).map((id) => (sl === "hi" ? pm[id]?.nameHi : pm[id]?.name)).filter(Boolean);
@@ -171,7 +173,7 @@ export default function OrderPage() {
       }
     }
     // a bill with a shop but no items is waiting for the items, not for a yes
-    const waitingItems = ds.some((d) => d.kind === "order" && d.status === "pending" && d.retailerId && !d.items.length);
+    const waitingItems = ds.some((d) => d.kind === "order" && d.status === "pending" && !d.items.length && !d.repeatOf);
     const needsConfirm = ds.some((d) => "status" in d && d.status === "pending") && !waitingItems;
     if (needsConfirm && sl === "hi") parts.push("पक्का करूँ?");
     if (needsConfirm && sl === "en") parts.push("Shall I confirm?");
@@ -189,7 +191,7 @@ export default function OrderPage() {
     if (!useStore.getState().autoSpeak) { setPhase("idle"); return; }
     setPhase("speaking");
     await speak(speech, sl);
-    const waitingItems = ds.some((d) => d.kind === "order" && d.status === "pending" && d.retailerId && !d.items.length);
+    const waitingItems = ds.some((d) => d.kind === "order" && d.status === "pending" && !d.items.length && !d.repeatOf);
     if (needsConfirm || waitingItems) listenForConfirm(); else setPhase("idle");
   }, [readback, sl, listenForConfirm]);
 
@@ -298,11 +300,22 @@ export default function OrderPage() {
     startedAt.current ??= Date.now();
     const { commands } = parse(txt, matcher);
     // "Agrawal ka bill banao" … "3 carton Vim bar": the items go on the bill that is waiting for them
-    const waiting = drafts.find((d): d is DOrder => d.kind === "order" && d.status === "pending" && !!d.retailerId && !d.items.length);
-    if (waiting && commands.length && commands.every((c) => c.kind === "order" && (!c.retailer.retailerId || c.retailer.retailerId === waiting.retailerId) && (c.items.length || c.repeat))) {
-      const shop = { phrase: waiting.retailerPhrase, retailerId: waiting.retailerId, match: { id: waiting.retailerId, confidence: 1, source: "exact" as const, alternatives: [] } };
-      const filled = toDrafts(commands.map((c) => ({ ...c, retailer: shop, retailerInferred: true })) as Command[]).filter((d): d is DOrder => d.kind === "order");
-      const merged: DOrder = { ...waiting, items: filled.flatMap((f) => f.items), repeatOf: filled.find((f) => f.repeatOf)?.repeatOf, excluded: filled.flatMap((f) => f.excluded) };
+    // "Bill banana" … "Gupta ji" … "ek Vim bar, do Colgate": each answer fills the bill that is waiting
+    const waiting = drafts.find((d): d is DOrder => d.kind === "order" && d.status === "pending" && !d.items.length && !d.repeatOf);
+    const fits = (c: Command) => c.kind === "order" && (c.items.length > 0 || !!c.repeat || (!waiting?.retailerId && !!c.retailer.retailerId))
+      && (!c.retailer.retailerId || !waiting?.retailerId || c.retailer.retailerId === waiting.retailerId);
+    if (waiting && commands.length && commands.every(fits)) {
+      const said = commands.find((c): c is Extract<Command, { kind: "order" }> => c.kind === "order" && !!c.retailer.retailerId)?.retailer;
+      const shop = waiting.retailerId
+        ? { phrase: waiting.retailerPhrase, retailerId: waiting.retailerId, match: { id: waiting.retailerId, confidence: 1, source: "exact" as const, alternatives: [] } }
+        : said!;
+      const filled = toDrafts(commands.map((c) => ({ ...c, retailer: shop, retailerInferred: !!waiting.retailerId })) as Command[]).filter((d): d is DOrder => d.kind === "order");
+      const first = filled[0];
+      const merged: DOrder = {
+        ...waiting,
+        ...(waiting.retailerId ? {} : { retailerId: first.retailerId, retailerAsk: first.retailerAsk, retailerPhrase: first.retailerPhrase, retailerSource: first.retailerSource, retailerAlts: first.retailerAlts }),
+        items: filled.flatMap((f) => f.items), repeatOf: filled.find((f) => f.repeatOf)?.repeatOf, excluded: filled.flatMap((f) => f.excluded),
+      };
       const ds = drafts.map((d) => (d.key === waiting.key ? merged : d));
       setDrafts(ds);
       speakAndMaybeConfirm(ds);
@@ -315,7 +328,7 @@ export default function OrderPage() {
     const transactional = commands.some((c) =>
       (c.kind === "payment" && (c.amount || c.retailer.retailerId)) ||
       ((c.kind === "visit" || c.kind === "delivery") && c.retailer.retailerId) ||
-      (c.kind === "order" && (c.repeat || c.items.some((i) => !i.qtyGuessed))));
+      (c.kind === "order" && (c.repeat || c.newBill || c.items.some((i) => !i.qtyGuessed))));
     const onlyUnknown = commands.every((c) => c.kind === "unknown");
     // "aaj ka hisaab" stays the briefing; "kal ka business kaisa raha" is a sales question
     const isBriefing = commands.some((c) => c.kind === "briefing") && !(q.kind === "answer" && ["sales", "collections", "topSelling", "team", "reorder", "alerts", "deliveries"].includes(q.answer.tool));
@@ -770,10 +783,12 @@ function OrderCard({ d, update, onPickRetailer, onPickProduct, onChoose, onChoos
       {d.status === "pending" && termReasons(d).length > 0 && <div className="mb-2 space-y-0.5">{termReasons(d).map((x, n) => <ReasonLine key={n} r={x} />)}</div>}
 
       <ul className="divide-y divide-line">
-        {d.status === "pending" && d.retailerId && !d.items.length && !d.repeatOf && (
-          <p className="rounded-xl bg-marigold-2 px-3 py-2 text-sm text-saffron">
-            {lang === "hi" ? "अब सामान बोलिए — जैसे “3 कार्टन विम बार”" : "Now say the items — e.g. “3 carton Vim bar”"}
-          </p>
+        {d.status === "pending" && !d.items.length && !d.repeatOf && (
+          <li className="rounded-xl bg-marigold-2 px-3 py-2 text-sm text-saffron">
+            {d.retailerId
+              ? (lang === "hi" ? "किस माल का बिल बनाऊँ? बोलिए — जैसे “एक विम बार, दो कोलगेट”" : "Which items? Say them — e.g. “ek Vim bar, do Colgate”")
+              : (lang === "hi" ? "किस दुकान का बिल बनाऊँ? दुकान का नाम बोलिए" : "Which shop is the bill for? Say the shop's name")}
+          </li>
         )}
         {d.items.map((i) => {
           const p = i.productId ? productById[i.productId] : undefined;
